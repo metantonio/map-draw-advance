@@ -209,32 +209,15 @@
         </div>
       </div>
 
-      <!-- Tab Content 4: Radiación P_ANG_DIST -->
+      <!-- Tab Content 4: Radiación P_ANG_DIST (Agrupado por Curvas / Perímetros) -->
       <div id="tab-radiacion" class="tab-content">
         <div class="table-actions">
-          <button class="btn btn-xs btn-success" onclick="addRow('table-rad')"><i class="fa-solid fa-plus"></i> Añadir
-            Punto Radiación</button>
-          <span class="info-text">Curva Suave RF (100% Centro ➔ 0% Perímetro)</span>
+          <button id="btnAddRadCurve" class="btn btn-xs btn-success" onclick="openRadCurveModal(-1)">
+            <i class="fa-solid fa-plus"></i> Nueva Curva
+          </button>
+          <span class="info-text">Perímetros RF (agrupados por curva)</span>
         </div>
-        <div class="table-wrapper">
-          <table id="table-rad" class="data-table">
-            <thead>
-              <tr>
-                <th title="Latitud Norte en grados decimales (ej: 10.488767)"><i class="fa-solid fa-arrows-up-down"></i>
-                  Norte (Lat º)</th>
-                <th title="Longitud Este en grados decimales (ej: -66.889464)"><i
-                    class="fa-solid fa-arrows-left-right"></i> Este (Lon º)</th>
-                <th title="Ángulo de giro en grados (0º a 360º)"><i class="fa-solid fa-compass"></i> Ángulo (º)</th>
-                <th title="Distancia de alcance en kilómetros"><i class="fa-solid fa-ruler-horizontal"></i> Dist (km)
-                </th>
-                <th title="Nombre identificador del patrón de radiación"><i class="fa-solid fa-tag"></i> Etiqueta</th>
-                <th title="Color asignado al patrón" style="text-align:center;"><i class="fa-solid fa-palette"></i></th>
-                <th style="text-align:center;"><i class="fa-solid fa-trash-can"></i></th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
+        <div id="rad-curves-list" class="rad-curves-list"></div>
       </div>
 
     </section>
@@ -412,6 +395,87 @@
         <a href="https://github.com/metantonio" target="_blank" class="btn btn-github">
           <i class="fa-brands fa-github"></i> Visitar Perfil en GitHub
         </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Editor de Curva / Perímetro Radial -->
+  <div id="radCurveModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card rad-curve-modal-card">
+      <div class="modal-header">
+        <h3 id="radCurveModalTitle"><i class="fa-solid fa-tower-broadcast"></i> Configurar Curva / Perímetro Radial</h3>
+        <button id="btnCloseRadCurveModal" class="close-btn">&times;</button>
+      </div>
+      <div class="modal-body" style="text-align: left; padding: 16px 18px;">
+        <div class="rad-curve-meta-grid">
+          <div class="form-group">
+            <label class="form-label" for="radCurveLabel">Nombre / Etiqueta de la Curva:</label>
+            <input type="text" id="radCurveLabel" class="form-control-input" placeholder="Ej: Patrón 1 / Contorno 60 dBu">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="radCurveColor">Color:</label>
+            <div class="rad-color-picker-wrap">
+              <input type="color" id="radCurveColor" value="#8e44ad" class="rad-color-input">
+              <span id="radCurveColorHex" class="rad-color-hex">#8e44ad</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="rad-curve-center-grid">
+          <div class="form-group">
+            <label class="form-label" for="radCurveNorte">Centro — Norte (Lat º):</label>
+            <input type="number" step="any" id="radCurveNorte" class="form-control-input" placeholder="10.488767">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="radCurveEste">Centro — Este (Lon º):</label>
+            <input type="number" step="any" id="radCurveEste" class="form-control-input" placeholder="-66.889464">
+          </div>
+        </div>
+
+        <div class="rad-points-toolbar">
+          <div class="rad-points-toolbar-left">
+            <span class="form-label" style="margin:0;">Puntos del Perímetro (<span id="radModalPointsCount">0</span>)</span>
+            <button type="button" id="btnAddRadModalPoint" class="btn btn-xs btn-success">
+              <i class="fa-solid fa-plus"></i> Añadir Punto
+            </button>
+          </div>
+          <div class="rad-quick-gen">
+            <span class="info-text">Generar 360º cada</span>
+            <input type="number" id="radQuickStep" class="form-control-input rad-quick-input" value="45" min="1" max="180" step="any" title="Paso angular en grados">
+            <span class="info-text">º a</span>
+            <input type="number" id="radQuickDist" class="form-control-input rad-quick-input" value="2.0" min="0.01" step="any" title="Distancia inicial en km">
+            <span class="info-text">km</span>
+            <button type="button" id="btnQuickGenRadPoints" class="btn btn-xs btn-outline" title="Generar puntos radiales de 0º a 360º con el paso y distancia indicados">
+              <i class="fa-solid fa-wand-magic-sparkles"></i> Generar
+            </button>
+          </div>
+        </div>
+
+        <div class="table-wrapper rad-modal-table-wrapper">
+          <table id="table-rad-modal" class="data-table">
+            <thead>
+              <tr>
+                <th style="width: 42px; text-align:center;">#</th>
+                <th><i class="fa-solid fa-compass"></i> Ángulo / Azimut (º)</th>
+                <th><i class="fa-solid fa-ruler-horizontal"></i> Distancia (km)</th>
+                <th style="width: 52px; text-align:center;"><i class="fa-solid fa-trash-can"></i></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:16px;">
+          <button type="button" id="btnClearRadModalPoints" class="btn btn-xs btn-outline-danger" title="Vaciar todos los puntos de esta curva">
+            <i class="fa-solid fa-broom"></i> Limpiar Puntos
+          </button>
+          <div style="display:flex; gap:8px;">
+            <button type="button" id="btnCancelRadCurve" class="btn btn-secondary">Cancelar</button>
+            <button type="button" id="btnSaveRadCurve" class="btn btn-primary">
+              <i class="fa-solid fa-check"></i> Guardar Curva
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

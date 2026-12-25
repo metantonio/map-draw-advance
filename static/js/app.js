@@ -14,6 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
   try { initTabs(); } catch (e) { console.error('Error initTabs:', e); }
   try { loadInitialData(); } catch (e) { console.error('Error loadInitialData:', e); }
   try { bindEvents(); } catch (e) { console.error('Error bindEvents:', e); }
+  try { initRadCurveModal(); } catch (e) { console.error('Error initRadCurveModal:', e); }
   try { initCADFeatures(); } catch (e) { console.error('Error initCADFeatures:', e); }
   try { initAIAssistant(); } catch (e) { console.error('Error initAIAssistant:', e); }
 });
@@ -628,45 +629,8 @@ function collectCurrentDataFromDOM() {
     }
   });
 
-  // Radiación
-  const radRows = document.querySelectorAll('#table-rad tbody tr');
-  const radList = [];
-  radRows.forEach(tr => {
-    const inputs = tr.querySelectorAll('input');
-    if (inputs.length >= 6) {
-      const n = parseFloat(inputs[0].value);
-      const e = parseFloat(inputs[1].value);
-      const ang = parseFloat(inputs[2].value);
-      const dist = parseFloat(inputs[3].value);
-      const etiq = inputs[4].value.trim();
-      const col = inputs[5].value.trim();
-      if (!isNaN(n) && !isNaN(e)) {
-        radList.push({
-          norte: n,
-          este: e,
-          angulo: isNaN(ang) ? 0 : ang,
-          distancia: isNaN(dist) ? 1.0 : dist,
-          etiqueta: etiq,
-          color: col
-        });
-      }
-    } else if (inputs.length >= 4) {
-      const n = parseFloat(inputs[0].value);
-      const e = parseFloat(inputs[1].value);
-      const ang = parseFloat(inputs[2].value);
-      const dist = parseFloat(inputs[3].value);
-      if (!isNaN(n) && !isNaN(e)) {
-        radList.push({
-          norte: n,
-          este: e,
-          angulo: isNaN(ang) ? 0 : ang,
-          distancia: isNaN(dist) ? 1.0 : dist,
-          etiqueta: '',
-          color: ''
-        });
-      }
-    }
-  });
+  // Radiación (gestionada mediante curvas agrupadas; se preserva el arreglo fuente)
+  const radList = Array.isArray(currentData.radiacion) ? currentData.radiacion : [];
 
   currentData = {
     localizacion: locList,
@@ -693,7 +657,12 @@ function updateCounts() {
   document.getElementById('count-loc').textContent = currentData.localizacion.length;
   document.getElementById('count-lin').textContent = currentData.linea.length;
   document.getElementById('count-cir').textContent = currentData.circulo.length;
-  document.getElementById('count-rad').textContent = currentData.radiacion.length;
+  const curves = groupRadiationCurves(currentData.radiacion);
+  const radCountEl = document.getElementById('count-rad');
+  if (radCountEl) {
+    radCountEl.textContent = curves.length;
+    radCountEl.title = `${curves.length} curva(s) · ${currentData.radiacion.length} punto(s) totales`;
+  }
 }
 
 // 1. Tabla Localizaciones
@@ -744,58 +713,407 @@ function renderTableCir() {
   });
 }
 
-// 4. Tabla Radiación
+// 4. Gestión de Curvas / Perímetros Radiales (compatible 100% con Excel y backend)
 const RAD_PALETTE = ['#8e44ad', '#e74c3c', '#2980b9', '#27ae60', '#e67e22', '#16a085', '#d35400', '#2c3e50', '#f39c12'];
 
-function computeRadiationDefaults() {
-  if (!currentData || !currentData.radiacion) return;
+function normalizeRadColorHex(colorStr, fallbackHex = '#8e44ad') {
+  if (!colorStr || typeof colorStr !== 'string') return fallbackHex;
+  const c = colorStr.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(c)) return c;
+  if (/^#[0-9a-fA-F]{3}$/.test(c)) {
+    return '#' + c[1] + c[1] + c[2] + c[2] + c[3] + c[3];
+  }
+  const named = {
+    red: '#e74c3c', blue: '#2980b9', green: '#27ae60', purple: '#8e44ad',
+    orange: '#e67e22', yellow: '#f1c40f', cyan: '#00bcd4', magenta: '#e91e63',
+    black: '#1e293b', gray: '#64748b', grey: '#64748b'
+  };
+  return named[c.toLowerCase()] || fallbackHex;
+}
 
-  const centerMap = [];
+// Agrupa el arreglo plano currentData.radiacion con la misma lógica que main.py (centro + etiqueta base)
+function groupRadiationCurves(radList) {
+  const curves = [];
+  if (!Array.isArray(radList)) return curves;
 
-  currentData.radiacion.forEach(item => {
-    const n = parseFloat(item.norte) || 0;
-    const e = parseFloat(item.este) || 0;
+  radList.forEach((item, idx) => {
+    const n = parseFloat(item.norte);
+    const e = parseFloat(item.este);
+    if (isNaN(n) || isNaN(e)) return;
 
-    let match = centerMap.find(c => Math.abs(c.norte - n) < 0.0001 && Math.abs(c.este - e) < 0.0001);
+    const rawLabel = (item.etiqueta || '').toString().trim();
+    const baseLabel = rawLabel ? rawLabel.replace(/_\d+$/, '').trim() : '';
+    const colorUser = (item.color || '').toString().trim();
+
+    let match = curves.find(c => {
+      const sameCenter = Math.abs(c.norte - n) < 0.0001 && Math.abs(c.este - e) < 0.0001;
+      if (!sameCenter) return false;
+      if (rawLabel && c.rawLabel) {
+        return c.rawLabel === rawLabel || (baseLabel && c.baseLabel === baseLabel);
+      }
+      if (!rawLabel && !c.rawLabel) return true;
+      return false;
+    });
+
     if (!match) {
-      const idx = centerMap.length;
+      const cIdx = curves.length;
+      const defaultColor = RAD_PALETTE[cIdx % RAD_PALETTE.length];
       match = {
+        index: cIdx,
         norte: n,
         este: e,
-        defaultEtiqueta: `Patrón ${idx + 1}`,
-        defaultColor: RAD_PALETTE[idx % RAD_PALETTE.length]
+        rawLabel: rawLabel,
+        baseLabel: baseLabel,
+        etiqueta: baseLabel || rawLabel || `Patrón ${cIdx + 1}`,
+        color: normalizeRadColorHex(colorUser, defaultColor),
+        points: [],
+        sourceIndices: []
       };
-      centerMap.push(match);
+      curves.push(match);
+    } else if (colorUser) {
+      match.color = normalizeRadColorHex(colorUser, match.color);
     }
 
-    if (!item.etiqueta || item.etiqueta.trim() === '') {
-      item.etiqueta = match.defaultEtiqueta;
-    }
-    if (!item.color || item.color.trim() === '') {
-      item.color = match.defaultColor;
-    }
+    match.points.push({
+      angulo: isNaN(parseFloat(item.angulo)) ? 0 : parseFloat(item.angulo),
+      distancia: isNaN(parseFloat(item.distancia)) ? 1.0 : parseFloat(item.distancia)
+    });
+    match.sourceIndices.push(idx);
   });
+
+  return curves;
+}
+
+function computeRadiationDefaults() {
+  if (!currentData || !Array.isArray(currentData.radiacion)) return;
+  const curves = groupRadiationCurves(currentData.radiacion);
+  curves.forEach(curve => {
+    curve.sourceIndices.forEach(srcIdx => {
+      const item = currentData.radiacion[srcIdx];
+      if (!item) return;
+      if (!item.etiqueta || item.etiqueta.toString().trim() === '') {
+        item.etiqueta = curve.etiqueta;
+      }
+      if (!item.color || item.color.toString().trim() === '') {
+        item.color = curve.color;
+      }
+    });
+  });
+}
+
+function escapeRadHtml(text) {
+  return (text || '').toString()
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function renderTableRad() {
   computeRadiationDefaults();
-  const tbody = document.querySelector('#table-rad tbody');
+  const container = document.getElementById('rad-curves-list');
+  if (!container) return;
+
+  const curves = groupRadiationCurves(currentData.radiacion);
+  container.innerHTML = '';
+
+  if (curves.length === 0) {
+    container.innerHTML = `
+      <div class="rad-empty-state">
+        <i class="fa-solid fa-tower-broadcast"></i>
+        <strong>Sin curvas radiales</strong>
+        <p>Crea una nueva curva para configurar su nombre, color, centro y agregar los puntos de su perímetro, o sube un archivo Excel.</p>
+        <button type="button" class="btn btn-xs btn-success" onclick="openRadCurveModal(-1)">
+          <i class="fa-solid fa-plus"></i> Crear Primera Curva
+        </button>
+      </div>
+    `;
+    return;
+  }
+
+  curves.forEach((curve, curveIdx) => {
+    const maxDist = curve.points.reduce((m, p) => Math.max(m, p.distancia), 0);
+    const card = document.createElement('div');
+    card.className = 'rad-curve-card';
+    card.style.borderLeftColor = curve.color;
+
+    card.innerHTML = `
+      <div class="rad-curve-card-top">
+        <div class="rad-curve-title-row">
+          <span class="rad-curve-swatch" style="background:${curve.color};"></span>
+          <span class="rad-curve-name" title="${escapeRadHtml(curve.etiqueta)}">${escapeRadHtml(curve.etiqueta)}</span>
+        </div>
+        <span class="rad-curve-badge">${curve.points.length} ${curve.points.length === 1 ? 'punto' : 'puntos'}</span>
+      </div>
+      <div class="rad-curve-card-meta">
+        <span><i class="fa-solid fa-location-crosshairs"></i> ${curve.norte.toFixed(5)}º, ${curve.este.toFixed(5)}º</span>
+        <span><i class="fa-solid fa-ruler-horizontal"></i> Máx: ${maxDist.toFixed(2)} km</span>
+      </div>
+      <div class="rad-curve-card-actions">
+        <button type="button" class="btn btn-xs btn-outline" onclick="openRadCurveModal(${curveIdx})" title="Editar propiedades y puntos de esta curva">
+          <i class="fa-solid fa-pen-to-square"></i> Editar Puntos
+        </button>
+        <button type="button" class="btn-danger-icon" onclick="deleteRadCurve(${curveIdx})" title="Eliminar curva completa">
+          <i class="fa-solid fa-trash"></i>
+        </button>
+      </div>
+    `;
+    container.appendChild(card);
+  });
+}
+
+// Estado temporal del Modal Editor de Curva Radial
+let editingRadCurveIndex = -1; // -1 = nueva curva
+let modalRadPoints = [];
+
+function initRadCurveModal() {
+  const modal = document.getElementById('radCurveModal');
+  if (!modal) return;
+
+  const btnClose = document.getElementById('btnCloseRadCurveModal');
+  const btnCancel = document.getElementById('btnCancelRadCurve');
+  const btnSave = document.getElementById('btnSaveRadCurve');
+  const btnAddPt = document.getElementById('btnAddRadModalPoint');
+  const btnQuickGen = document.getElementById('btnQuickGenRadPoints');
+  const btnClearPts = document.getElementById('btnClearRadModalPoints');
+  const colorInput = document.getElementById('radCurveColor');
+  const colorHex = document.getElementById('radCurveColorHex');
+
+  const closeModal = () => { modal.style.display = 'none'; };
+
+  if (btnClose) btnClose.addEventListener('click', closeModal);
+  if (btnCancel) btnCancel.addEventListener('click', closeModal);
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeModal();
+  });
+
+  if (colorInput && colorHex) {
+    colorInput.addEventListener('input', () => {
+      colorHex.textContent = colorInput.value.toUpperCase();
+    });
+  }
+
+  if (btnAddPt) {
+    btnAddPt.addEventListener('click', () => {
+      syncModalRadPointsFromDOM();
+      let nextAng = 0;
+      let nextDist = 1.0;
+      const len = modalRadPoints.length;
+      if (len >= 2) {
+        const diff = modalRadPoints[len - 1].angulo - modalRadPoints[len - 2].angulo;
+        const step = diff > 0 ? diff : 45;
+        nextAng = (modalRadPoints[len - 1].angulo + step) % 360;
+        nextDist = modalRadPoints[len - 1].distancia;
+      } else if (len === 1) {
+        nextAng = (modalRadPoints[0].angulo + 45) % 360;
+        nextDist = modalRadPoints[0].distancia;
+      }
+      modalRadPoints.push({ angulo: Number(nextAng.toFixed(2)), distancia: nextDist });
+      renderRadModalPointsTable();
+      // Enfocar el nuevo input de distancia/ángulo al final
+      const wrapper = modal.querySelector('.rad-modal-table-wrapper');
+      if (wrapper) wrapper.scrollTop = wrapper.scrollHeight;
+    });
+  }
+
+  if (btnQuickGen) {
+    btnQuickGen.addEventListener('click', () => {
+      const stepVal = parseFloat(document.getElementById('radQuickStep').value);
+      const distVal = parseFloat(document.getElementById('radQuickDist').value);
+      if (isNaN(stepVal) || stepVal <= 0 || stepVal > 180) {
+        alert('Indica un paso angular válido entre 1º y 180º.');
+        return;
+      }
+      const dist = (!isNaN(distVal) && distVal > 0) ? distVal : 1.0;
+      const generated = [];
+      for (let a = 0; a < 360; a += stepVal) {
+        generated.push({ angulo: Number(a.toFixed(2)), distancia: dist });
+      }
+      modalRadPoints = generated;
+      renderRadModalPointsTable();
+    });
+  }
+
+  if (btnClearPts) {
+    btnClearPts.addEventListener('click', () => {
+      modalRadPoints = [];
+      renderRadModalPointsTable();
+    });
+  }
+
+  if (btnSave) {
+    btnSave.addEventListener('click', saveRadCurveFromModal);
+  }
+}
+
+function openRadCurveModal(curveIndex = -1) {
+  const modal = document.getElementById('radCurveModal');
+  if (!modal) return;
+
+  const curves = groupRadiationCurves(currentData.radiacion);
+  editingRadCurveIndex = curveIndex;
+
+  const titleEl = document.getElementById('radCurveModalTitle');
+  const labelEl = document.getElementById('radCurveLabel');
+  const colorEl = document.getElementById('radCurveColor');
+  const colorHexEl = document.getElementById('radCurveColorHex');
+  const norteEl = document.getElementById('radCurveNorte');
+  const esteEl = document.getElementById('radCurveEste');
+
+  if (curveIndex >= 0 && curves[curveIndex]) {
+    const curve = curves[curveIndex];
+    if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-tower-broadcast"></i> Editar Curva: ${escapeRadHtml(curve.etiqueta)}`;
+    labelEl.value = curve.etiqueta;
+    colorEl.value = curve.color;
+    if (colorHexEl) colorHexEl.textContent = curve.color.toUpperCase();
+    norteEl.value = curve.norte;
+    esteEl.value = curve.este;
+    modalRadPoints = curve.points.map(p => ({ angulo: p.angulo, distancia: p.distancia }));
+  } else {
+    const nextNum = curves.length + 1;
+    const defaultColor = RAD_PALETTE[(nextNum - 1) % RAD_PALETTE.length];
+    const refCenter = curves.length > 0
+      ? { norte: curves[curves.length - 1].norte, este: curves[curves.length - 1].este }
+      : (currentData.localizacion.length > 0
+        ? { norte: currentData.localizacion[0].norte, este: currentData.localizacion[0].este }
+        : { norte: 10.488767, este: -66.889464 });
+
+    if (titleEl) titleEl.innerHTML = '<i class="fa-solid fa-tower-broadcast"></i> Nueva Curva / Perímetro Radial';
+    labelEl.value = `Patrón ${nextNum}`;
+    colorEl.value = defaultColor;
+    if (colorHexEl) colorHexEl.textContent = defaultColor.toUpperCase();
+    norteEl.value = refCenter.norte;
+    esteEl.value = refCenter.este;
+    modalRadPoints = [
+      { angulo: 0, distancia: 2.0 },
+      { angulo: 90, distancia: 2.0 },
+      { angulo: 180, distancia: 2.0 },
+      { angulo: 270, distancia: 2.0 }
+    ];
+  }
+
+  renderRadModalPointsTable();
+  modal.style.display = 'flex';
+  if (labelEl) labelEl.focus();
+}
+
+function syncModalRadPointsFromDOM() {
+  const rows = document.querySelectorAll('#table-rad-modal tbody tr');
+  const synced = [];
+  rows.forEach(tr => {
+    const inputs = tr.querySelectorAll('input');
+    if (inputs.length >= 2) {
+      const ang = parseFloat(inputs[0].value);
+      const dist = parseFloat(inputs[1].value);
+      synced.push({
+        angulo: isNaN(ang) ? 0 : ang,
+        distancia: isNaN(dist) ? 1.0 : dist
+      });
+    }
+  });
+  modalRadPoints = synced;
+}
+
+function renderRadModalPointsTable() {
+  const tbody = document.querySelector('#table-rad-modal tbody');
+  const countEl = document.getElementById('radModalPointsCount');
+  if (!tbody) return;
+
+  if (countEl) countEl.textContent = modalRadPoints.length;
   tbody.innerHTML = '';
-  currentData.radiacion.forEach((item, index) => {
+
+  if (modalRadPoints.length === 0) {
     const tr = document.createElement('tr');
-    const colorVal = item.color || RAD_PALETTE[index % RAD_PALETTE.length];
-    const etiqVal = item.etiqueta || `Patrón 1`;
+    tr.innerHTML = `<td colspan="4" style="text-align:center; padding:16px; color:var(--text-muted);">Sin puntos aún. Usa "Añadir Punto" o "Generar" para agregar los radiales de esta curva.</td>`;
+    tbody.appendChild(tr);
+    return;
+  }
+
+  modalRadPoints.forEach((pt, idx) => {
+    const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td><input type="number" step="any" value="${item.norte}" title="${item.norte}" placeholder="Lat"></td>
-      <td><input type="number" step="any" value="${item.este}" title="${item.este}" placeholder="Lon"></td>
-      <td><input type="number" step="any" value="${item.angulo || 0}" title="${item.angulo || 0}º" placeholder="0"></td>
-      <td><input type="number" step="any" value="${item.distancia || 1}" title="${item.distancia || 1} km" placeholder="1.0"></td>
-      <td><input type="text" value="${etiqVal}" title="${etiqVal}" placeholder="Ej: Patrón 1"></td>
-      <td><input type="color" value="${colorVal.startsWith('#') ? colorVal : '#8e44ad'}" title="${colorVal}" style="padding:1px; cursor:pointer; height:28px;"></td>
-      <td><button class="btn-danger-icon" onclick="removeRow('radiacion', ${index})" title="Eliminar"><i class="fa-solid fa-trash"></i></button></td>
+      <td style="text-align:center; color:var(--text-muted); font-weight:600;">${idx + 1}</td>
+      <td><input type="number" step="any" value="${pt.angulo}" placeholder="0"></td>
+      <td><input type="number" step="any" value="${pt.distancia}" placeholder="1.0"></td>
+      <td style="text-align:center;">
+        <button type="button" class="btn-danger-icon" onclick="removeRadModalPoint(${idx})" title="Eliminar punto">
+          <i class="fa-solid fa-trash"></i>
+        </button>
+      </td>
     `;
     tbody.appendChild(tr);
   });
+}
+
+function removeRadModalPoint(ptIdx) {
+  syncModalRadPointsFromDOM();
+  modalRadPoints.splice(ptIdx, 1);
+  renderRadModalPointsTable();
+}
+
+function saveRadCurveFromModal() {
+  syncModalRadPointsFromDOM();
+
+  const label = (document.getElementById('radCurveLabel').value || '').trim();
+  const color = (document.getElementById('radCurveColor').value || '#8e44ad').trim();
+  const norte = parseFloat(document.getElementById('radCurveNorte').value);
+  const este = parseFloat(document.getElementById('radCurveEste').value);
+
+  if (isNaN(norte) || isNaN(este)) {
+    alert('Por favor ingresa coordenadas válidas de Centro (Norte y Este).');
+    return;
+  }
+  if (modalRadPoints.length === 0) {
+    alert('Agrega al menos un punto (ángulo y distancia) a la curva antes de guardar.');
+    return;
+  }
+
+  const curves = groupRadiationCurves(currentData.radiacion);
+  const finalLabel = label || `Patrón ${editingRadCurveIndex >= 0 ? editingRadCurveIndex + 1 : curves.length + 1}`;
+
+  const newEntries = modalRadPoints.map(pt => ({
+    norte: norte,
+    este: este,
+    angulo: pt.angulo,
+    distancia: pt.distancia,
+    etiqueta: finalLabel,
+    color: color
+  }));
+
+  if (editingRadCurveIndex >= 0 && curves[editingRadCurveIndex]) {
+    const oldCurve = curves[editingRadCurveIndex];
+    const removeSet = new Set(oldCurve.sourceIndices);
+    const insertAt = oldCurve.sourceIndices.length > 0 ? oldCurve.sourceIndices[0] : currentData.radiacion.length;
+    const before = [];
+    const after = [];
+    currentData.radiacion.forEach((item, idx) => {
+      if (removeSet.has(idx)) return;
+      if (idx < insertAt) before.push(item);
+      else after.push(item);
+    });
+    currentData.radiacion = [...before, ...newEntries, ...after];
+  } else {
+    currentData.radiacion = [...currentData.radiacion, ...newEntries];
+  }
+
+  const modal = document.getElementById('radCurveModal');
+  if (modal) modal.style.display = 'none';
+
+  renderAllTables();
+  triggerAutoUpdateMap(true);
+}
+
+function deleteRadCurve(curveIndex) {
+  const curves = groupRadiationCurves(currentData.radiacion);
+  const curve = curves[curveIndex];
+  if (!curve) return;
+  if (!confirm(`¿Eliminar la curva "${curve.etiqueta}" y sus ${curve.points.length} punto(s)?`)) {
+    return;
+  }
+  const removeSet = new Set(curve.sourceIndices);
+  currentData.radiacion = currentData.radiacion.filter((_, idx) => !removeSet.has(idx));
+  renderAllTables();
+  triggerAutoUpdateMap(true);
 }
 
 // Añadir Fila -> Auto Actualizar Mapa

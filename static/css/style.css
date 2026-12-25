@@ -1205,3 +1205,215 @@ body {
   color: #0f172a;
 }
 
+/* ========================================================
+   EDITOR DE CURVAS / PERÍMETROS RADIALES (AGRUPADO)
+   ======================================================== */
+
+.rad-curves-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.rad-curves-list::-webkit-scrollbar {
+  width: 6px;
+}
+.rad-curves-list::-webkit-scrollbar-track {
+  background: var(--bg-secondary);
+}
+.rad-curves-list::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 4px;
+}
+
+.rad-empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 28px 16px;
+  border: 1px dashed var(--border-color);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.45);
+  color: var(--text-muted);
+  gap: 8px;
+}
+
+.rad-empty-state i {
+  font-size: 28px;
+  color: var(--accent-purple);
+  opacity: 0.75;
+}
+
+.rad-empty-state p {
+  font-size: 12px;
+  line-height: 1.45;
+  max-width: 300px;
+}
+
+.rad-curve-card {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-left: 4px solid #8e44ad;
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.rad-curve-card:hover {
+  border-color: #64748b;
+  background: rgba(15, 23, 42, 0.92);
+}
+
+.rad-curve-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rad-curve-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rad-curve-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  flex-shrink: 0;
+}
+
+.rad-curve-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rad-curve-badge {
+  background: var(--bg-card);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.rad-curve-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: 'Consolas', 'Monaco', monospace;
+}
+
+.rad-curve-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(71, 85, 105, 0.45);
+}
+
+/* Modal de Curva Radial */
+.rad-curve-modal-card {
+  width: 620px;
+  max-width: 94vw;
+}
+
+.rad-curve-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 140px;
+  gap: 12px;
+}
+
+.rad-curve-center-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.rad-color-picker-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 4px 8px;
+  height: 33px;
+}
+
+.rad-color-input {
+  width: 28px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.rad-color-hex {
+  font-family: 'Consolas', 'Monaco', monospace;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.rad-points-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 8px 10px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
+.rad-points-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rad-quick-gen {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.rad-quick-input {
+  width: 56px !important;
+  padding: 3px 6px !important;
+  font-size: 11.5px !important;
+  text-align: center;
+}
+
+.rad-modal-table-wrapper {
+  max-height: 270px;
+  min-height: 140px;
+}
+
