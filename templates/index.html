@@ -248,6 +248,10 @@
             title="Abrir Mapa en Pestana Nueva Completa">
             <i class="fa-solid fa-arrow-up-right-from-square"></i> Nueva Pestana
           </a>
+          <button id="btnTogglePdfPreview" class="btn btn-sm btn-outline"
+            title="Activar/Desactivar capa semi-transparente que muestra el área exacta que saldrá en el PDF (A4 Horizontal)">
+            <i class="fa-solid fa-crop-simple"></i> Vista PDF
+          </button>
           <button id="btnExportPNG" class="btn btn-sm btn-secondary" title="Exportar Mapa como Imagen PNG">
             <i class="fa-solid fa-image"></i> Exportar PNG
           </button>
@@ -282,6 +286,26 @@
             <p>Calculando grilla Lat/Lon, curvas suaves RF y transformaciones UTM</p>
             <div class="progress-bar-track">
               <div class="progress-bar-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Capa Semi-Transparente de Vista Previa del Área PDF (A4 Horizontal: 285mm x 198mm) -->
+        <div id="pdfPreviewOverlay" class="pdf-preview-overlay" style="display:none;" data-html2canvas-ignore="true">
+          <div id="pdfPreviewFrame" class="pdf-preview-frame">
+            <div class="pdf-preview-badge">
+              <span><i class="fa-solid fa-file-pdf"></i> Vista Previa PDF (A4 Horizontal · 285 × 198 mm)</span>
+              <span id="pdfPreviewOverflowWarn" class="pdf-preview-overflow-warn" style="display:none;">
+                <i class="fa-solid fa-triangle-exclamation"></i> El área PDF excede este visor — oculta el menú lateral para ver el encuadre completo
+              </span>
+            </div>
+            <div class="pdf-preview-crosshair" aria-hidden="true"></div>
+            <div class="pdf-preview-scale-ghost">
+              <span>Escala gráfica (PDF)</span>
+            </div>
+            <div id="pdfPreviewCajetinGhost" class="pdf-preview-cajetin-ghost">
+              <div class="pdf-cajetin-ghost-header">CAJETÍN TÉCNICO (PDF)</div>
+              <div class="pdf-cajetin-ghost-body">Zona reservada para cajetín y tabla de puntos</div>
             </div>
           </div>
         </div>

@@ -367,6 +367,7 @@ function bindEvents() {
           iframe.contentWindow.fixLeafletMapSize();
         }
       } catch (err) {}
+      updatePdfPreviewMetrics();
     }, 360);
   }
 
@@ -379,6 +380,24 @@ function bindEvents() {
 
   // Exportar Mapa como Imagen PNG
   document.getElementById('btnExportPNG').addEventListener('click', exportMapPNG);
+
+  // Toggle de Capa Semi-Transparente de Vista Previa PDF
+  const btnTogglePdfPreview = document.getElementById('btnTogglePdfPreview');
+  if (btnTogglePdfPreview) {
+    btnTogglePdfPreview.addEventListener('click', () => {
+      const overlay = document.getElementById('pdfPreviewOverlay');
+      if (!overlay) return;
+      const isVisible = overlay.style.display !== 'none';
+      if (isVisible) {
+        overlay.style.display = 'none';
+        btnTogglePdfPreview.classList.remove('btn-pdf-preview-active');
+      } else {
+        overlay.style.display = 'block';
+        btnTogglePdfPreview.classList.add('btn-pdf-preview-active');
+        updatePdfPreviewMetrics();
+      }
+    });
+  }
 
   // Abrir Modal de Configuración de Cajetín para Exportar PDF
   const cajModal = document.getElementById('cajetinModal');
@@ -414,6 +433,7 @@ function bindEvents() {
   chkIncludeCajetin.addEventListener('change', () => {
     cajFieldsGroup.style.opacity = chkIncludeCajetin.checked ? '1' : '0.4';
     cajFieldsGroup.style.pointerEvents = chkIncludeCajetin.checked ? 'auto' : 'none';
+    updatePdfPreviewMetrics();
   });
 
   document.getElementById('btnCloseCajetin').addEventListener('click', () => cajModal.style.display = 'none');
@@ -524,6 +544,7 @@ function bindEvents() {
           frame.contentWindow.fixLeafletMapSize();
         }
       } catch (e) {}
+      updatePdfPreviewMetrics();
     }, 150);
   });
 }
@@ -912,6 +933,7 @@ async function exportMapPNG() {
     // 2. Ocultar modales, overlays y controles en la página principal
     hideElement(document.getElementById('loadingOverlay'));
     hideElement(document.getElementById('btnRestoreSidebar'));
+    hideElement(document.getElementById('pdfPreviewOverlay'));
     document.querySelectorAll('.modal-backdrop').forEach(el => hideElement(el));
 
     // Determinar el elemento exacto del mapa a capturar
@@ -931,7 +953,7 @@ async function exportMapPNG() {
         if (element.getAttribute && element.getAttribute('data-html2canvas-ignore') === 'true') return true;
         const id = element.id || '';
         const className = typeof element.className === 'string' ? element.className : '';
-        if (id === 'maplegend' || id === 'cajetin-plano' || id === 'loadingOverlay' || id === 'btnRestoreSidebar') return true;
+        if (id === 'maplegend' || id === 'cajetin-plano' || id === 'loadingOverlay' || id === 'btnRestoreSidebar' || id === 'pdfPreviewOverlay') return true;
         if (className.includes('leaflet-control') || className.includes('modal-backdrop')) return true;
         return false;
       }
@@ -959,6 +981,29 @@ async function exportMapPNG() {
       btn.disabled = false;
       btn.innerHTML = origBtnHtml;
     }
+  }
+}
+
+// Actualizar métricas y estado de la capa de Vista Previa PDF
+function updatePdfPreviewMetrics() {
+  const overlay = document.getElementById('pdfPreviewOverlay');
+  if (!overlay || overlay.style.display === 'none') return;
+
+  const container = document.getElementById('mapExportContainer');
+  const frame = document.getElementById('pdfPreviewFrame');
+  const warn = document.getElementById('pdfPreviewOverflowWarn');
+  const cajGhost = document.getElementById('pdfPreviewCajetinGhost');
+  const chkIncludeCajetin = document.getElementById('chkIncludeCajetin');
+
+  if (cajGhost && chkIncludeCajetin) {
+    cajGhost.style.display = chkIncludeCajetin.checked ? 'flex' : 'none';
+  }
+
+  if (container && frame && warn) {
+    const cRect = container.getBoundingClientRect();
+    const fRect = frame.getBoundingClientRect();
+    const overflows = fRect.width > cRect.width + 2 || fRect.height > cRect.height + 2;
+    warn.style.display = overflows ? 'inline' : 'none';
   }
 }
 
