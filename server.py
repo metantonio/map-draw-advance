@@ -506,7 +506,19 @@ def api_upload_excel():
         grid_step = float(request.form.get('grid_step', 1.0))
         coord_system = str(request.form.get('coord_system', 'wgs84')).lower()
         show_markers = str(request.form.get('show_perimeter_markers', 'false')).lower() == 'true'
-        build_folium_map(data['localizacion'], data['linea'], data['circulo'], data['radiacion'], grid_step=grid_step, coord_system=coord_system, show_perimeter_markers=show_markers)
+        rf_config = None
+        rf_config_raw = request.form.get('rf_config')
+        if rf_config_raw:
+            import json
+            try:
+                rf_config = json.loads(rf_config_raw)
+            except Exception:
+                rf_config = None
+        build_folium_map(
+            data['localizacion'], data['linea'], data['circulo'], data['radiacion'],
+            grid_step=grid_step, coord_system=coord_system, show_perimeter_markers=show_markers,
+            rf_config=rf_config
+        )
 
         return jsonify({
             'status': 'ok',
@@ -532,11 +544,12 @@ def api_generate_map():
         coord_system = str(req.get('coord_system', 'wgs84')).lower()
         show_markers = bool(req.get('show_perimeter_markers', False))
         cajetin_info = req.get('cajetin_info', None)
+        rf_config = req.get('rf_config', None)
 
         out_file = build_folium_map(
             localizacion, linea, circulo, radiacion,
             grid_step=grid_step, coord_system=coord_system, show_perimeter_markers=show_markers,
-            cajetin_info=cajetin_info, output_file='Mapa.html'
+            cajetin_info=cajetin_info, rf_config=rf_config, output_file='Mapa.html'
         )
         return jsonify({
             'status': 'ok',

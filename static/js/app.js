@@ -277,6 +277,7 @@ function bindEvents() {
     formData.append('grid_step', document.getElementById('gridStepSelect').value);
     formData.append('coord_system', document.getElementById('coordSystemSelect').value);
     formData.append('show_perimeter_markers', document.getElementById('chkShowPerimeterMarkers').checked);
+    formData.append('rf_config', JSON.stringify(getRfConfigFromDOM()));
 
     try {
       const res = await fetch('/api/upload-excel', {
@@ -320,6 +321,26 @@ function bindEvents() {
   document.getElementById('chkShowPerimeterMarkers').addEventListener('change', () => {
     triggerAutoUpdateMap(true);
   });
+
+  // Panel de Parámetros RF & Topografía (dBu)
+  const btnToggleRfParams = document.getElementById('btnToggleRfParams');
+  const rfParamsPanel = document.getElementById('rfParamsPanel');
+  if (btnToggleRfParams && rfParamsPanel) {
+    btnToggleRfParams.addEventListener('click', () => {
+      const open = rfParamsPanel.style.display !== 'none';
+      rfParamsPanel.style.display = open ? 'none' : 'block';
+      btnToggleRfParams.classList.toggle('btn-primary', !open);
+      btnToggleRfParams.classList.toggle('btn-outline', open);
+    });
+    rfParamsPanel.addEventListener('change', () => {
+      updateRfSummaryBadge();
+      triggerAutoUpdateMap(true);
+    });
+    rfParamsPanel.addEventListener('input', () => {
+      updateRfSummaryBadge();
+    });
+    updateRfSummaryBadge();
+  }
 
   // Escuchar edición en vivo en las tablas (delegación de eventos)
   const editorPanel = document.querySelector('.editor-panel');
@@ -1160,6 +1181,39 @@ function reloadMapFrame(url) {
   iframe.src = targetUrl;
 }
 
+// Obtener parámetros RF & Topografía (dBu) desde el DOM
+function getRfConfigFromDOM() {
+  const numVal = (id, def) => {
+    const el = document.getElementById(id);
+    if (!el) return def;
+    const v = parseFloat(el.value);
+    return isNaN(v) ? def : v;
+  };
+  const envEl = document.getElementById('rfEnvironment');
+  const terrainEl = document.getElementById('rfUseTerrain');
+  return {
+    freq_mhz: numVal('rfFreqMhz', 100),
+    tx_power_w: numVal('rfTxPowerW', 1000),
+    tx_gain_dbi: numVal('rfTxGainDbi', 3),
+    tx_losses_db: numVal('rfTxLossesDb', 1),
+    tx_height_m: numVal('rfTxHeightM', 30),
+    rx_height_m: numVal('rfRxHeightM', 2),
+    threshold_dbu: numVal('rfThresholdDbu', 60),
+    dbu_min: numVal('rfDbuMin', 40),
+    dbu_max: numVal('rfDbuMax', 100),
+    environment: envEl ? envEl.value : 'open',
+    use_terrain: terrainEl ? terrainEl.checked : true
+  };
+}
+
+function updateRfSummaryBadge() {
+  const badge = document.getElementById('rfSummaryBadge');
+  if (!badge) return;
+  const cfg = getRfConfigFromDOM();
+  const terrainIcon = cfg.use_terrain ? '⛰️' : '—';
+  badge.textContent = `${cfg.freq_mhz} MHz · ${cfg.tx_power_w} W · ≥${cfg.threshold_dbu} dBu ${terrainIcon}`;
+}
+
 // Generar Mapa enviando datos al Backend
 async function generateMap(silent = false, cajetin_info = null) {
   const btn = document.getElementById('btnGenerateMap');
@@ -1175,6 +1229,7 @@ async function generateMap(silent = false, cajetin_info = null) {
   const grid_step = document.getElementById('gridStepSelect').value;
   const coord_system = document.getElementById('coordSystemSelect').value;
   const show_perimeter_markers = document.getElementById('chkShowPerimeterMarkers').checked;
+  const rf_config = getRfConfigFromDOM();
 
   try {
     const res = await fetch('/api/generate-map', {
@@ -1185,7 +1240,8 @@ async function generateMap(silent = false, cajetin_info = null) {
         grid_step: grid_step,
         coord_system: coord_system,
         show_perimeter_markers: show_perimeter_markers,
-        cajetin_info: cajetin_info
+        cajetin_info: cajetin_info,
+        rf_config: rf_config
       })
     });
 

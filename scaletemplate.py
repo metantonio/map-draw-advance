@@ -1,7 +1,7 @@
 from branca.element import Template, MacroElement
 import time
 
-def leyenda(htmlMap, map_title="Map Draw Advance", cajetin_info=None, puntos_cajetin=None, patrones_cajetin=None):
+def leyenda(htmlMap, map_title="Map Draw Advance", cajetin_info=None, puntos_cajetin=None, patrones_cajetin=None, rf_summary=None):
     if not cajetin_info:
         cajetin_info = {
             'titulo': 'MAP DRAW ADVANCE v2.0 — PLANO GEOESPACIAL',
@@ -17,6 +17,29 @@ def leyenda(htmlMap, map_title="Map Draw Advance", cajetin_info=None, puntos_caj
         puntos_cajetin = []
     if patrones_cajetin is None:
         patrones_cajetin = []
+    if rf_summary is None:
+        rf_summary = {
+            'freq_mhz': 100.0,
+            'eirp_dbm': 62.0,
+            'threshold_dbu': 60.0,
+            'dbu_min': 40.0,
+            'dbu_max': 100.0,
+            'use_terrain': True,
+            'terrain_source': 'DEM Terrarium'
+        }
+
+    dbu_min = float(rf_summary.get('dbu_min', 40.0))
+    dbu_max = float(rf_summary.get('dbu_max', 100.0))
+    dbu_span = dbu_max - dbu_min
+    dbu_l4 = dbu_max
+    dbu_l3 = dbu_min + 0.75 * dbu_span
+    dbu_l2 = dbu_min + 0.50 * dbu_span
+    dbu_l1 = dbu_min + 0.25 * dbu_span
+    dbu_l0 = dbu_min
+    rf_freq = float(rf_summary.get('freq_mhz', 100.0))
+    rf_eirp = float(rf_summary.get('eirp_dbm', 62.0))
+    rf_thr = float(rf_summary.get('threshold_dbu', 60.0))
+    rf_terrain_src = rf_summary.get('terrain_source', 'DEM Terrarium')
 
     # Construir HTML de la tabla de puntos dentro del Cajetín
     puntos_html = ""
@@ -386,7 +409,7 @@ def leyenda(htmlMap, map_title="Map Draw Advance", cajetin_info=None, puntos_caj
 
       <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
         <button type="button" class="collapsible" style="cursor:pointer; background:none; border:none; font-weight:bold; font-size:13px; color:#2c3e50; outline:none; padding:0;">    
-            🎨 Escala de Radiación RF
+            📡 Escala de Campo RF (dBu)
         </button> 
         <button onclick="printMapPDF()" class="no-print" style="cursor:pointer; background:#2563eb; color:white; border:none; border-radius:4px; padding:3px 8px; font-size:11px; font-weight:600; margin-left:10px;" title="Imprimir o Guardar PDF con Escala">
             🖨️ PDF
@@ -394,12 +417,16 @@ def leyenda(htmlMap, map_title="Map Draw Advance", cajetin_info=None, puntos_caj
       </div>
 
       <div class='legend-scale content' style='margin-top:6px; display:block;'>
+        <div style='font-size:10px; color:#475569; margin-bottom:5px; line-height:1.35;'>
+          <b>{rf_freq:.1f} MHz</b> · EIRP {rf_eirp:.1f} dBm · Umbral ≥ {rf_thr:.0f} dBu<br>
+          <span style='color:#0f766e;'>⛰️ {rf_terrain_src} (ITU-R P.526)</span>
+        </div>
         <ul class='legend-labels' style='list-style:none; padding:0; margin:0;'>
-          <li style='display:flex; align-items:center; margin-bottom:3px;'><span style='background:#ff0000; opacity:0.9; width:26px; height:13px; display:inline-block; border-radius:2px; margin-right:8px; border:1px solid #777;'></span>100% (Centro Transmisor)</li>
-          <li style='display:flex; align-items:center; margin-bottom:3px;'><span style='background:#ffff00; opacity:0.9; width:26px; height:13px; display:inline-block; border-radius:2px; margin-right:8px; border:1px solid #777;'></span>70%</li>
-          <li style='display:flex; align-items:center; margin-bottom:3px;'><span style='background:#00af50; opacity:0.9; width:26px; height:13px; display:inline-block; border-radius:2px; margin-right:8px; border:1px solid #777;'></span>40%</li>
-          <li style='display:flex; align-items:center; margin-bottom:3px;'><span style='background:#819fdd; opacity:0.9; width:26px; height:13px; display:inline-block; border-radius:2px; margin-right:8px; border:1px solid #777;'></span>20%</li>
-          <li style='display:flex; align-items:center; margin-bottom:3px;'><span style='background:#ffcdfd; opacity:0.9; width:26px; height:13px; display:inline-block; border-radius:2px; margin-right:8px; border:1px solid #777;'></span>0% (Perímetro RF)</li>
+          <li style='display:flex; align-items:center; margin-bottom:3px;'><span style='background:#ff0000; opacity:0.9; width:26px; height:13px; display:inline-block; border-radius:2px; margin-right:8px; border:1px solid #777;'></span>≥ {dbu_l4:.0f} dBu (Campo Muy Alto)</li>
+          <li style='display:flex; align-items:center; margin-bottom:3px;'><span style='background:#ffff00; opacity:0.9; width:26px; height:13px; display:inline-block; border-radius:2px; margin-right:8px; border:1px solid #777;'></span>{dbu_l3:.0f} dBu (Fuerte)</li>
+          <li style='display:flex; align-items:center; margin-bottom:3px;'><span style='background:#00af50; opacity:0.9; width:26px; height:13px; display:inline-block; border-radius:2px; margin-right:8px; border:1px solid #777;'></span>{dbu_l2:.0f} dBu (Moderado)</li>
+          <li style='display:flex; align-items:center; margin-bottom:3px;'><span style='background:#819fdd; opacity:0.9; width:26px; height:13px; display:inline-block; border-radius:2px; margin-right:8px; border:1px solid #777;'></span>{dbu_l1:.0f} dBu (Débil)</li>
+          <li style='display:flex; align-items:center; margin-bottom:3px;'><span style='background:#ffcdfd; opacity:0.9; width:26px; height:13px; display:inline-block; border-radius:2px; margin-right:8px; border:1px solid #777;'></span>{dbu_l0:.0f} dBu (Límite de Escala)</li>
         </ul>
         {patrones_legend_ui}
       </div>
@@ -451,13 +478,13 @@ def leyenda(htmlMap, map_title="Map Draw Advance", cajetin_info=None, puntos_caj
         {patrones_html}
         <tr>
           <td colspan="2">
-            <span class="cajetin-label">LEYENDA DE RADIACIÓN RF (ATENUACIÓN NO LINEAL)</span>
+            <span class="cajetin-label">ESCALA DE CAMPO ELÉCTRICO RF EN dBu (dBµV/m · {rf_freq:.1f} MHz · {rf_terrain_src})</span>
             <div style="margin-top: 2px; font-size: 7.5px;">
-              <span class="legend-color-box" style="background:#ff0000;"></span> 100% Centro
-              <span class="legend-color-box" style="background:#ffff00; margin-left: 5px;"></span> 70%
-              <span class="legend-color-box" style="background:#00af50; margin-left: 5px;"></span> 40%
-              <span class="legend-color-box" style="background:#819fdd; margin-left: 5px;"></span> 20%
-              <span class="legend-color-box" style="background:#ffcdfd; margin-left: 5px;"></span> 0% Perímetro
+              <span class="legend-color-box" style="background:#ff0000;"></span> ≥{dbu_l4:.0f} dBu
+              <span class="legend-color-box" style="background:#ffff00; margin-left: 5px;"></span> {dbu_l3:.0f} dBu
+              <span class="legend-color-box" style="background:#00af50; margin-left: 5px;"></span> {dbu_l2:.0f} dBu
+              <span class="legend-color-box" style="background:#819fdd; margin-left: 5px;"></span> {dbu_l1:.0f} dBu
+              <span class="legend-color-box" style="background:#ffcdfd; margin-left: 5px;"></span> {dbu_l0:.0f} dBu
             </div>
           </td>
         </tr>

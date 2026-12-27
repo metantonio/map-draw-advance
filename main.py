@@ -12,6 +12,7 @@ import itertools
 from functions import excel_Localizacion, save_csv, excel_Linea, excel_Circulo, excel_PuntoDistAng
 from eqa2utm import gms2utm, utm2gms
 from distAndAngle import distanceAndAngle, distance2points, distanceAndAngleInterpolation, haversine_distance, rf_signal_decay, smooth_radiation_perimeter
+from rf_propagation import compute_pattern_rf_coverage, normalize_rf_config
 from scaletemplate import leyenda
 
 def formatoMouse(my_map):
@@ -232,10 +233,12 @@ def agregar_grilla(group, grid_step=1.0, bounds=None, coord_system='wgs84'):
                 )
             ).add_to(group)
 
-def build_folium_map(data_localizacion, data_linea, data_circulo, data_radiacion, grid_step=1.0, coord_system='wgs84', show_perimeter_markers=False, cajetin_info=None, output_file='Mapa.html'):
+def build_folium_map(data_localizacion, data_linea, data_circulo, data_radiacion, grid_step=1.0, coord_system='wgs84', show_perimeter_markers=False, cajetin_info=None, rf_config=None, output_file='Mapa.html'):
     """
-    Construye y guarda el mapa Folium con marcadores de perímetro opcionales, etiquetas visibles bajo marcadores y datos del Cajetín de Plano.
+    Construye y guarda el mapa Folium con marcadores de perímetro opcionales, etiquetas visibles bajo marcadores,
+    cálculo de propagación RF topográfica en dBu (ITU-R P.526) y datos del Cajetín de Plano.
     """
+    rf_cfg = normalize_rf_config(rf_config)
     all_coords = []
     default_location = [10.4806, -66.9036]
 
@@ -332,12 +335,24 @@ def build_folium_map(data_localizacion, data_linea, data_circulo, data_radiacion
 
     norte_GMSP2, este_GMSP2, dataHeatMap = [], [], []
     patrones_cajetin = []
+    terrain_source_used = "DEM Terrarium"
+    eirp_dbm_summary = None
 
     all_rad_n2, all_rad_e2, all_rad_ang, all_rad_dist, all_rad_patron = [], [], [], [], []
+    all_rad_eff_dist, all_rad_edge_dbu, all_rad_diff_db = [], [], []
 
     for pkey, p in patrones_dict.items():
         n_c, e_c = p['centro'][0], p['centro'][1]
-        max_d = max(p['distancias']) if p['distancias'] else 0.0
+
+        # Cálculo de propagación RF con interferencia topográfica (DEM + ITU-R P.526) en dBu
+        rf_res = compute_pattern_rf_coverage(n_c, e_c, p['angulos'], p['distancias'], rf_config=rf_cfg)
+        p['rf_result'] = rf_res
+        terrain_source_used = rf_res.get('terrain_source', terrain_source_used)
+        eirp_dbm_summary = rf_res.get('eirp_dbm', eirp_dbm_summary)
+
+        eff_dists = rf_res.get('effective_distances', [])
+        max_d_eff = max(eff_dists) if eff_dists else (max(p['distancias']) if p['distancias'] else 0.0)
+        max_d_nom = max(p['distancias']) if p['distancias'] else 0.0
 
         if abs(n_c) > 0.0001 and abs(e_c) > 0.0001:
             n_utm, e_utm, h_utm = gms2utm(n_c, e_c)
@@ -346,31 +361,46 @@ def build_folium_map(data_localizacion, data_linea, data_circulo, data_radiacion
                 'color': p['color'],
                 'wgs84': f"{n_c:.5f}º, {e_c:.5f}º",
                 'utm': f"{n_utm:.0f} N, {e_utm:.0f} E ({h_utm})",
-                'max_dist': f"{max_d:.2f} km"
+                'max_dist': f"{max_d_eff:.2f} km (nom. {max_d_nom:.2f} km)"
             })
 
-        for i in range(len(p['angulos'])):
-            a = p['angulos'][i]
-            d = p['distancias'][i]
-            n2, e2 = distanceAndAngle(n_c, e_c, a, d)
+        for r in rf_res.get('radials', []):
+            n2, e2 = r['eff_lat'], r['eff_lon']
             norte_GMSP2.append(n2)
             este_GMSP2.append(e2)
             all_rad_n2.append(n2)
             all_rad_e2.append(e2)
-            all_rad_ang.append(a)
-            all_rad_dist.append(d)
+            all_rad_ang.append(r['angle'])
+            all_rad_dist.append(r['nominal_dist_km'])
+            all_rad_eff_dist.append(r['effective_dist_km'])
+            all_rad_edge_dbu.append(r['edge_dbu'])
+            all_rad_diff_db.append(r['max_diff_loss_db'])
             all_rad_patron.append(p['etiqueta'])
 
-            # Heatmap centro e interpolaciones
-            dataHeatMap.append([n_c, e_c, 1.0])
-            auxlist = distanceAndAngleInterpolation(n_c, e_c, a, d)
-            for pt in auxlist:
-                dataHeatMap.append([pt[0], pt[1], pt[2]])
+        for hpt in rf_res.get('heatmap_points', []):
+            dataHeatMap.append(hpt)
 
     if all_rad_n2:
-        df_rad_g = pd.DataFrame({'Patron': all_rad_patron, 'Norte Latitud(deg)': all_rad_n2, 'Este Longitud(deg)': all_rad_e2, 'Angulo (deg)': all_rad_ang, 'Distancia (km)': all_rad_dist})
+        df_rad_g = pd.DataFrame({
+            'Patron': all_rad_patron,
+            'Norte Latitud(deg)': all_rad_n2,
+            'Este Longitud(deg)': all_rad_e2,
+            'Angulo (deg)': all_rad_ang,
+            'Distancia Nominal (km)': all_rad_dist,
+            'Alcance Topografico (km)': all_rad_eff_dist,
+            'Campo Borde (dBu)': all_rad_edge_dbu,
+            'Difraccion Max (dB)': all_rad_diff_db
+        })
         n_utm, e_utm, h_utm = zip(*[gms2utm(n, e) for n, e in zip(all_rad_n2, all_rad_e2)])
-        df_rad_utm = pd.DataFrame({'Patron': all_rad_patron, 'Norte': n_utm, 'Este': e_utm, 'Huso': h_utm, 'Angulo (deg)': all_rad_ang, 'Distancia (km)': all_rad_dist})
+        df_rad_utm = pd.DataFrame({
+            'Patron': all_rad_patron,
+            'Norte': n_utm,
+            'Este': e_utm,
+            'Huso': h_utm,
+            'Angulo (deg)': all_rad_ang,
+            'Alcance Topografico (km)': all_rad_eff_dist,
+            'Campo Borde (dBu)': all_rad_edge_dbu
+        })
 
     # Exportar Excel UTM
     try:
@@ -449,9 +479,9 @@ def build_folium_map(data_localizacion, data_linea, data_circulo, data_radiacion
     fg_localizacion = folium.FeatureGroup(name="📍 Puntos de Localización")
     fg_lineas = folium.FeatureGroup(name="📏 Polilíneas")
     fg_circulos = folium.FeatureGroup(name="⭕ Círculos")
-    fg_perimetro = folium.FeatureGroup(name="🚩 Perímetro RF (Curva Suave)", show=True)
-    fg_perimetro_marcadores = folium.FeatureGroup(name="📌 Vértices Perímetro RF (Marcadores)", show=show_perimeter_markers)
-    fg_heatmap = folium.FeatureGroup(name="🔥 Patrón de Radiación (Heatmap RF)", show=False)
+    fg_perimetro = folium.FeatureGroup(name=f"🚩 Contorno RF Topográfico (≥ {rf_cfg['threshold_dbu']:.0f} dBu)", show=True)
+    fg_perimetro_marcadores = folium.FeatureGroup(name="📌 Vértices Contorno RF (Marcadores)", show=show_perimeter_markers)
+    fg_heatmap = folium.FeatureGroup(name="🔥 Campo Eléctrico RF Topográfico (dBu)", show=bool(dataHeatMap))
     grid_sys_lbl = "UTM (m)" if coord_system.lower() == "utm" else "WGS-84 (º)"
     fg_grilla = folium.FeatureGroup(name=f"🌐 Grilla {grid_sys_lbl}", show=True)
 
@@ -528,42 +558,77 @@ def build_folium_map(data_localizacion, data_linea, data_circulo, data_radiacion
             tooltip="Línea trazada"
         ).add_to(fg_lineas)
 
-    # 4. Perímetro de Radiación con CURVAS SUAVES (por cada Patrón)
+    # 4. Perímetro de Radiación Topográfico en dBu con CURVAS SUAVES (por cada Patrón)
     if patrones_dict:
         for pkey, p in patrones_dict.items():
             lat_c, lon_c = p['centro'][0], p['centro'][1]
-            if abs(lat_c) > 0.0001 and abs(lon_c) > 0.0001 and len(p['angulos']) >= 1:
+            rf_res = p.get('rf_result') or {}
+            radials = rf_res.get('radials', [])
+            if abs(lat_c) > 0.0001 and abs(lon_c) > 0.0001 and radials:
                 patron_color = p['color']
+                thr_dbu = rf_cfg['threshold_dbu']
 
-                # Trazar los rayos individuales desde el centro transmisor
-                for i in range(len(p['angulos'])):
-                    a_ray = p['angulos'][i]
-                    d_ray = p['distancias'][i]
-                    tip_lat, tip_lon = distanceAndAngle(lat_c, lon_c, a_ray, d_ray)
+                # Trazar los rayos individuales con información de campo dBu y difracción topográfica
+                for i, r in enumerate(radials):
+                    a_ray = r['angle']
+                    d_nom = r['nominal_dist_km']
+                    d_eff = r['effective_dist_km']
+                    obs_txt = "⛰️ Obstruido por relieve" if r['obstructed'] else "✅ Línea de vista (LOS)"
                     folium.PolyLine(
-                        [[lat_c, lon_c], [tip_lat, tip_lon]],
+                        [[lat_c, lon_c], [r['eff_lat'], r['eff_lon']]],
                         color=patron_color,
                         weight=2.0,
-                        opacity=0.75,
+                        opacity=0.8,
                         dash_array='4, 4',
-                        popup=f"Radial #{i+1}<br>Azimut: {a_ray}º<br>Alcance: {d_ray} km",
-                        tooltip=f"Radial #{i+1}: {a_ray}º / {d_ray} km"
+                        popup=(
+                            f"<b>Radial #{i+1} ({p['etiqueta']})</b><br>"
+                            f"Azimut: <b>{a_ray}º</b><br>"
+                            f"Alcance efectivo (≥ {thr_dbu:.0f} dBu): <b>{d_eff:.2f} km</b> (nom. {d_nom:.2f} km)<br>"
+                            f"Campo en borde nominal: <b>{r['edge_dbu']:.1f} dBu</b><br>"
+                            f"Difracción topográfica máx: <b>{r['max_diff_loss_db']:.1f} dB</b><br>"
+                            f"Elevación TX / RX: {r['tx_elev_m']:.0f} m / {r['rx_elev_m']:.0f} m<br>"
+                            f"Estado: {obs_txt}"
+                        ),
+                        tooltip=f"Radial #{i+1}: {a_ray}º · {d_eff:.2f} km ({r['edge_dbu']:.1f} dBu · Difr. {r['max_diff_loss_db']:.1f} dB)"
                     ).add_to(fg_perimetro)
 
-                smooth_coords = smooth_radiation_perimeter(lat_c, lon_c, p['angulos'], p['distancias'])
-                for sc in smooth_coords:
+                eff_angs = rf_res.get('effective_angles', p['angulos'])
+                eff_dists = rf_res.get('effective_distances', p['distancias'])
+                smooth_eff_coords = smooth_radiation_perimeter(lat_c, lon_c, eff_angs, eff_dists)
+                for sc in smooth_eff_coords:
                     all_coords.append(sc)
 
-                max_d = max(p['distancias']) if p['distancias'] else 0.0
+                # Referencia nominal sutil (punteada) para comparar contra el recorte topográfico
+                smooth_nom_coords = smooth_radiation_perimeter(lat_c, lon_c, p['angulos'], p['distancias'])
+                if smooth_nom_coords:
+                    folium.PolyLine(
+                        smooth_nom_coords,
+                        color=patron_color,
+                        weight=1.5,
+                        opacity=0.4,
+                        dash_array='6, 6',
+                        tooltip=f"Alcance nominal sin recorte — {p['etiqueta']}"
+                    ).add_to(fg_perimetro)
+
+                max_d_eff = max(eff_dists) if eff_dists else 0.0
+                obs_count = sum(1 for r in radials if r['obstructed'])
 
                 folium.PolyLine(
-                    smooth_coords,
+                    smooth_eff_coords,
                     color=patron_color,
                     weight=3.5,
                     opacity=0.95,
                     smooth_factor=1.0,
-                    popup=f"<b>Patrón de Radiación RF: {p['etiqueta']}</b><br>Centro: {lat_c:.5f}º, {lon_c:.5f}º<br>Alcance Máximo: {max_d:.2f} km<br>Vértices: {len(p['angulos'])}",
-                    tooltip=f"Perímetro RF — {p['etiqueta']}"
+                    popup=(
+                        f"<b>Contorno RF Topográfico: {p['etiqueta']}</b><br>"
+                        f"Umbral de cobertura: <b>≥ {thr_dbu:.0f} dBu</b><br>"
+                        f"Frecuencia: {rf_cfg['freq_mhz']:.1f} MHz · EIRP: {rf_res.get('eirp_dbm', 0):.1f} dBm<br>"
+                        f"Centro: {lat_c:.5f}º, {lon_c:.5f}º ({rf_res.get('tx_elev_m', 0):.0f} m s.n.m.)<br>"
+                        f"Alcance Máx Efectivo: <b>{max_d_eff:.2f} km</b><br>"
+                        f"Radiales obstruidos: {obs_count}/{len(radials)}<br>"
+                        f"Fuente Topografía: {terrain_source_used}"
+                    ),
+                    tooltip=f"Contorno ≥ {thr_dbu:.0f} dBu — {p['etiqueta']}"
                 ).add_to(fg_perimetro)
 
     # 5. Círculos
@@ -582,19 +647,31 @@ def build_folium_map(data_localizacion, data_linea, data_circulo, data_radiacion
                     fill_opacity=0.3
                 ).add_to(fg_circulos)
 
-    # 6. Heatmap de Señal de Radio Fluid & Continuous
+    # 6. Heatmap de Intensidad de Campo Eléctrico en dBu (con sombras topográficas reales)
     if dataHeatMap:
         HeatMap(
             dataHeatMap,
-            name="Mapa de Calor RF",
-            min_opacity=0.3,
-            radius=30,
-            blur=20,
+            name="Campo Eléctrico RF (dBu)",
+            min_opacity=0.25,
+            radius=26,
+            blur=18,
             max_zoom=18,
             gradient={0.0: '#ffcdfd', 0.25: '#819fdd', 0.5: '#00af50', 0.75: '#ffff00', 1.0: '#ff0000'}
         ).add_to(fg_heatmap)
 
-    leyenda(myMap, cajetin_info=cajetin_info, puntos_cajetin=puntos_cajetin, patrones_cajetin=patrones_cajetin)
+    rf_summary = {
+        'freq_mhz': rf_cfg['freq_mhz'],
+        'tx_power_w': rf_cfg['tx_power_w'],
+        'eirp_dbm': eirp_dbm_summary if eirp_dbm_summary is not None else round(10.0 * math.log10(rf_cfg['tx_power_w'] * 1000.0) + rf_cfg['tx_gain_dbi'] - rf_cfg['tx_losses_db'], 1),
+        'threshold_dbu': rf_cfg['threshold_dbu'],
+        'dbu_min': rf_cfg['dbu_min'],
+        'dbu_max': rf_cfg['dbu_max'],
+        'environment': rf_cfg['environment'],
+        'use_terrain': rf_cfg['use_terrain'],
+        'terrain_source': terrain_source_used,
+    }
+
+    leyenda(myMap, cajetin_info=cajetin_info, puntos_cajetin=puntos_cajetin, patrones_cajetin=patrones_cajetin, rf_summary=rf_summary)
 
     # Determinar Encuadre / Bounds SOLO con coordenadas geográficas válidas
     bounds = None

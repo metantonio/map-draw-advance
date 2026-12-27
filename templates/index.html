@@ -212,11 +212,75 @@
       <!-- Tab Content 4: Radiación P_ANG_DIST (Agrupado por Curvas / Perímetros) -->
       <div id="tab-radiacion" class="tab-content">
         <div class="table-actions">
-          <button id="btnAddRadCurve" class="btn btn-xs btn-success" onclick="openRadCurveModal(-1)">
-            <i class="fa-solid fa-plus"></i> Nueva Curva
-          </button>
-          <span class="info-text">Perímetros RF (agrupados por curva)</span>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button id="btnAddRadCurve" class="btn btn-xs btn-success" onclick="openRadCurveModal(-1)">
+              <i class="fa-solid fa-plus"></i> Nueva Curva
+            </button>
+            <button id="btnToggleRfParams" type="button" class="btn btn-xs btn-outline"
+              title="Configurar Frecuencia, Potencia, Alturas, Topografía DEM y Escala en dBu">
+              <i class="fa-solid fa-sliders"></i> Parámetros RF (dBu)
+            </button>
+          </div>
+          <span id="rfSummaryBadge" class="info-text">100 MHz · 1000 W · ≥60 dBu</span>
         </div>
+
+        <!-- Panel Colapsable de Parámetros RF & Interferencia Topográfica (dBu) -->
+        <div id="rfParamsPanel" class="rf-params-panel" style="display:none;">
+          <div class="rf-params-header">
+            <span><i class="fa-solid fa-mountain-sun"></i> Propagación Topográfica (ITU-R P.526 · dBu)</span>
+            <label class="rf-terrain-toggle" title="Activar/Desactivar atenuación por relieve (DEM + Difracción Knife-Edge)">
+              <input type="checkbox" id="rfUseTerrain" checked>
+              <span>Topografía DEM</span>
+            </label>
+          </div>
+          <div class="rf-params-grid">
+            <div class="rf-param-item">
+              <label for="rfFreqMhz">Frec. (MHz)</label>
+              <input type="number" id="rfFreqMhz" value="100" min="1" step="any">
+            </div>
+            <div class="rf-param-item">
+              <label for="rfTxPowerW">Pot. TX (W)</label>
+              <input type="number" id="rfTxPowerW" value="1000" min="0.1" step="any">
+            </div>
+            <div class="rf-param-item">
+              <label for="rfTxGainDbi">Gan. (dBi)</label>
+              <input type="number" id="rfTxGainDbi" value="3" step="any">
+            </div>
+            <div class="rf-param-item">
+              <label for="rfTxLossesDb">Pérd. (dB)</label>
+              <input type="number" id="rfTxLossesDb" value="1" min="0" step="any">
+            </div>
+            <div class="rf-param-item">
+              <label for="rfTxHeightM">Alt. TX (m)</label>
+              <input type="number" id="rfTxHeightM" value="30" min="1" step="any">
+            </div>
+            <div class="rf-param-item">
+              <label for="rfRxHeightM">Alt. RX (m)</label>
+              <input type="number" id="rfRxHeightM" value="2" min="0.5" step="any">
+            </div>
+            <div class="rf-param-item">
+              <label for="rfThresholdDbu">Umbral (dBu)</label>
+              <input type="number" id="rfThresholdDbu" value="60" step="any">
+            </div>
+            <div class="rf-param-item">
+              <label for="rfDbuMin">Escala Mín (dBu)</label>
+              <input type="number" id="rfDbuMin" value="40" step="any">
+            </div>
+            <div class="rf-param-item">
+              <label for="rfDbuMax">Escala Máx (dBu)</label>
+              <input type="number" id="rfDbuMax" value="100" step="any">
+            </div>
+            <div class="rf-param-item rf-param-wide">
+              <label for="rfEnvironment">Entorno / Clutter</label>
+              <select id="rfEnvironment" class="form-select rf-env-select">
+                <option value="open" selected>Abierto / Rural (0 dB)</option>
+                <option value="suburban">Suburbano (-8 dB)</option>
+                <option value="urban">Urbano (-15 dB)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
         <div id="rad-curves-list" class="rad-curves-list"></div>
       </div>
 
