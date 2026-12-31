@@ -600,6 +600,27 @@
           <input type="text" id="cad_filename" class="form-control-input" value="plano_geoespacial.dxf">
         </div>
 
+        <!-- Opción de Mapa de Fondo Georreferenciado a Escala -->
+        <div class="form-group" style="margin-top: 12px; padding: 10px 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid var(--border-color); border-radius: 6px;">
+          <label class="checkbox-label" style="background: transparent; border: none; padding: 0; margin-bottom: 8px;">
+            <input type="checkbox" id="cad_include_basemap" checked>
+            <span><i class="fa-solid fa-map"></i> <strong>Incluir mapa de fondo georreferenciado (a escala real)</strong></span>
+          </label>
+          <div id="cadBasemapStyleGroup">
+            <label class="form-label" for="cad_basemap_style">Estilo del Mapa de Fondo:</label>
+            <select id="cad_basemap_style" class="form-control-input form-select">
+              <option value="satellite" selected>Esri Satellite HD</option>
+              <option value="osm">OpenStreetMap (Calles)</option>
+              <option value="topo">Esri Topográfico</option>
+              <option value="google_sat">Google Satellite</option>
+              <option value="google_streets">Google Maps (Calles)</option>
+            </select>
+            <small class="info-text" style="display:block; margin-top:5px;">
+              Inserta el mapa en la capa <code>MAPA_FONDO</code> a escala 1:1. Al descargar DXF se empaqueta en <code>.zip</code> junto con la imagen <code>_fondo.png</code> para que AutoCAD la cargue automáticamente al descomprimir.
+            </small>
+          </div>
+        </div>
+
         <div class="cad-action-buttons" style="display: flex; flex-direction: column; gap: 10px; margin-top: 20px;">
           <button id="btnConfirmExportDXF" class="btn btn-primary" style="width: 100%; justify-content: center;">
             <i class="fa-solid fa-download"></i> Descargar DXF (AutoCAD & Open CAD)

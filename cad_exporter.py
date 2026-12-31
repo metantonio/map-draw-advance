@@ -6,14 +6,189 @@ y enviar directamente a una instancia activa de AutoCAD en Windows vía COM.
 """
 
 import os
+import io
 import math
 import json
 import socket
 import shutil
 import subprocess
+import requests
+from PIL import Image
 import ezdxf
 from ezdxf import colors
 from eqa2utm import gms2utm
+
+BASEMAP_TILE_URLS = {
+    'satellite': 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    'osm': 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    'topo': 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+    'google_sat': 'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+    'google_streets': 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+}
+
+def _latlon_to_tile_xy(lat, lon, zoom):
+    lat_c = max(-85.0511, min(85.0511, float(lat)))
+    lon_c = ((float(lon) + 180.0) % 360.0) - 180.0
+    n = 2.0 ** zoom
+    x = int(math.floor((lon_c + 180.0) / 360.0 * n))
+    lat_rad = math.radians(lat_c)
+    y = int(math.floor((1.0 - math.asinh(math.tan(lat_rad)) / math.pi) / 2.0 * n))
+    return max(0, min(int(n) - 1, x)), max(0, min(int(n) - 1, y))
+
+def _tile_xy_to_latlon(tx, ty, zoom):
+    n = 2.0 ** zoom
+    lon = (tx / n) * 360.0 - 180.0
+    lat_rad = math.atan(math.sinh(math.pi * (1.0 - 2.0 * ty / n)))
+    lat = math.degrees(lat_rad)
+    return lat, lon
+
+def _collect_geographic_bounds(localizacion, linea, circulo, radiacion):
+    """Calcula el bounding box geográfico (lat_min, lon_min, lat_max, lon_max) de todas las geometrías."""
+    lats, lons = [], []
+
+    def add_pt(lat, lon):
+        try:
+            la, lo = float(lat), float(lon)
+            if -85.0 <= la <= 85.0 and -180.0 <= lo <= 180.0 and (abs(la) > 0.0001 or abs(lo) > 0.0001):
+                lats.append(la)
+                lons.append(lo)
+        except (ValueError, TypeError):
+            pass
+
+    for pt in (localizacion or []):
+        add_pt(pt.get('norte'), pt.get('este'))
+
+    for pt in (linea or []):
+        add_pt(pt.get('norte'), pt.get('este'))
+
+    for c in (circulo or []):
+        try:
+            la, lo = float(c.get('norte', 0.0)), float(c.get('este', 0.0))
+            rad_m = float(c.get('radio', 100.0))
+            if abs(la) > 0.0001 or abs(lo) > 0.0001:
+                d_lat = rad_m / 111320.0
+                d_lon = rad_m / max(1000.0, 111320.0 * math.cos(math.radians(la)))
+                add_pt(la - d_lat, lo - d_lon)
+                add_pt(la + d_lat, lo + d_lon)
+        except (ValueError, TypeError):
+            pass
+
+    for r in (radiacion or []):
+        try:
+            la, lo = float(r.get('norte', 0.0)), float(r.get('este', 0.0))
+            ang = float(r.get('angulo', 0.0))
+            dist_km = float(r.get('distancia', 1.0))
+            if abs(la) > 0.0001 or abs(lo) > 0.0001:
+                add_pt(la, lo)
+                R = 6378.137
+                brng = math.radians(ang)
+                r_lat1, r_lon1 = math.radians(la), math.radians(lo)
+                r_lat2 = math.asin(math.sin(r_lat1) * math.cos(dist_km / R) +
+                                   math.cos(r_lat1) * math.sin(dist_km / R) * math.cos(brng))
+                r_lon2 = r_lon1 + math.atan2(math.sin(brng) * math.sin(dist_km / R) * math.cos(r_lat1),
+                                             math.cos(dist_km / R) - math.sin(r_lat1) * math.sin(r_lat2))
+                add_pt(math.degrees(r_lat2), math.degrees(r_lon2))
+        except (ValueError, TypeError):
+            pass
+
+    if not lats or not lons:
+        return None
+
+    lat_min, lat_max = min(lats), max(lats)
+    lon_min, lon_max = min(lons), max(lons)
+
+    # Añadir margen del 20% alrededor de los datos (o mínimo ~500m si es un solo punto)
+    pad_lat = max(0.0045, (lat_max - lat_min) * 0.20)
+    pad_lon = max(0.0045, (lon_max - lon_min) * 0.20)
+
+    return (
+        max(-84.5, lat_min - pad_lat),
+        max(-179.9, lon_min - pad_lon),
+        min(84.5, lat_max + pad_lat),
+        min(179.9, lon_max + pad_lon),
+    )
+
+def build_georeferenced_basemap(localizacion, linea, circulo, radiacion, coord_system='utm', basemap_style='satellite', output_png_path='mapa_fondo.png'):
+    """
+    Descarga y ensambla los tiles del mapa base cubriendo exactamente los datos del proyecto
+    y calcula las coordenadas de inserción y escala real en unidades CAD (metros UTM o grados WGS-84).
+    """
+    bounds = _collect_geographic_bounds(localizacion, linea, circulo, radiacion)
+    if not bounds:
+        return None
+
+    lat_min, lon_min, lat_max, lon_max = bounds
+    url_tpl = BASEMAP_TILE_URLS.get(str(basemap_style).lower(), BASEMAP_TILE_URLS['satellite'])
+
+    # Seleccionar el nivel de zoom más alto cuyo mosaico no exceda 5x5 tiles (hasta 1280x1280 px)
+    chosen_zoom = 12
+    tx_min = tx_max = ty_min = ty_max = 0
+    for z in range(18, 3, -1):
+        x0, y0 = _latlon_to_tile_xy(lat_max, lon_min, z)
+        x1, y1 = _latlon_to_tile_xy(lat_min, lon_max, z)
+        nx = (x1 - x0) + 1
+        ny = (y1 - y0) + 1
+        if nx <= 5 and ny <= 5 and (nx * ny) <= 25:
+            chosen_zoom = z
+            tx_min, tx_max, ty_min, ty_max = x0, x1, y0, y1
+            break
+
+    nx = (tx_max - tx_min) + 1
+    ny = (ty_max - ty_min) + 1
+    tile_size = 256
+    canvas = Image.new('RGB', (nx * tile_size, ny * tile_size), (235, 238, 242))
+
+    headers = {'User-Agent': 'MapDrawAdvance/2.0 (CAD Georeferenced Basemap Exporter)'}
+    downloaded = 0
+    for ty in range(ty_min, ty_max + 1):
+        for tx in range(tx_min, tx_max + 1):
+            url = url_tpl.format(z=chosen_zoom, x=tx, y=ty)
+            try:
+                resp = requests.get(url, headers=headers, timeout=4.0)
+                if resp.status_code == 200 and resp.content:
+                    tile_img = Image.open(io.BytesIO(resp.content)).convert('RGB')
+                    canvas.paste(tile_img, ((tx - tx_min) * tile_size, (ty - ty_min) * tile_size))
+                    downloaded += 1
+            except Exception:
+                continue
+
+    if downloaded == 0:
+        return None
+
+    abs_png = os.path.abspath(output_png_path)
+    canvas.save(abs_png, format='PNG')
+
+    # Calcular límites geográficos exactos del mosaico de tiles ensamblado
+    lat_north, lon_west = _tile_xy_to_latlon(tx_min, ty_min, chosen_zoom)
+    lat_south, lon_east = _tile_xy_to_latlon(tx_max + 1, ty_max + 1, chosen_zoom)
+
+    if coord_system == 'utm':
+        n_sw, e_sw, _ = gms2utm(lat_south, lon_west)
+        n_se, e_se, _ = gms2utm(lat_south, lon_east)
+        n_nw, e_nw, _ = gms2utm(lat_north, lon_west)
+        n_ne, e_ne, _ = gms2utm(lat_north, lon_east)
+        insert_x = float(e_sw)
+        insert_y = float(n_sw)
+        width_units = float(((e_se - e_sw) + (e_ne - e_nw)) / 2.0)
+        height_units = float(((n_nw - n_sw) + (n_ne - n_se)) / 2.0)
+    else:
+        insert_x = float(lon_west)
+        insert_y = float(lat_south)
+        width_units = float(lon_east - lon_west)
+        height_units = float(lat_north - lat_south)
+
+    return {
+        'png_path': abs_png,
+        'png_filename': os.path.basename(abs_png),
+        'px_width': canvas.width,
+        'px_height': canvas.height,
+        'insert_x': insert_x,
+        'insert_y': insert_y,
+        'width_units': abs(width_units),
+        'height_units': abs(height_units),
+        'zoom': chosen_zoom,
+        'tiles_count': downloaded,
+    }
 
 # Mapeo de colores web a colores ACI (AutoCAD Color Index)
 COLOR_MAP_ACI = {
@@ -39,24 +214,18 @@ def get_aci_color(color_name):
     c = str(color_name).strip().lower()
     return COLOR_MAP_ACI.get(c, 7)
 
-def export_to_dxf(localizacion, linea, circulo, radiacion, coord_system='utm', output_path='mapa_export.dxf'):
+def export_to_dxf(localizacion, linea, circulo, radiacion, coord_system='utm', output_path='mapa_export.dxf', include_basemap=False, basemap_style='satellite', basemap_info_out=None):
     """
     Genera un archivo DXF estándar estructurado con capas organizadas.
+    Opcionalmente inserta el mapa base georreferenciado a escala real en la capa MAPA_FONDO.
     Compatible con AutoCAD, LibreCAD, QCAD, BricsCAD, etc.
-    
-    :param localizacion: Lista de dicts {norte, este, color, tipo, sobrenombre}
-    :param linea: Lista de dicts {norte, este}
-    :param circulo: Lista de dicts {norte, este, radio}
-    :param radiacion: Lista de dicts {norte, este, angulo, distancia, etiqueta, color}
-    :param coord_system: 'utm' (en metros, recomendado para CAD) o 'wgs84' (grados)
-    :param output_path: Ruta destino del archivo .dxf
-    :return: output_path
     """
     doc = ezdxf.new('R2010')
     msp = doc.modelspace()
 
     # Definir capas estándar con colores distintivos
     layers = [
+        ('MAPA_FONDO', 8),         # Gris (imagen raster georreferenciada)
         ('LOCALIZACION', 4),       # Cian
         ('LOCALIZACION_TXT', 7),   # Blanco/Texto
         ('PERIMETRO_LINEAS', 3),   # Verde
@@ -67,6 +236,32 @@ def export_to_dxf(localizacion, linea, circulo, radiacion, coord_system='utm', o
     for layer_name, color_aci in layers:
         if layer_name not in doc.layers:
             doc.layers.add(name=layer_name, color=color_aci)
+
+    # 0. MAPA DE FONDO GEORREFERENCIADO A ESCALA (dibujado primero para quedar detrás de los vectores)
+    if include_basemap:
+        stem, _ = os.path.splitext(os.path.abspath(output_path))
+        png_path = f"{stem}_fondo.png"
+        bm = build_georeferenced_basemap(
+            localizacion, linea, circulo, radiacion,
+            coord_system=coord_system,
+            basemap_style=basemap_style,
+            output_png_path=png_path
+        )
+        if bm and bm['width_units'] > 0 and bm['height_units'] > 0:
+            # Ruta relativa (solo nombre de archivo) para que AutoCAD encuentre el PNG en la misma carpeta del DXF
+            image_def = doc.add_image_def(
+                filename=bm['png_filename'],
+                size_in_pixel=(bm['px_width'], bm['px_height'])
+            )
+            msp.add_image(
+                insert=(bm['insert_x'], bm['insert_y']),
+                size_in_units=(bm['width_units'], bm['height_units']),
+                image_def=image_def,
+                rotation=0,
+                dxfattribs={'layer': 'MAPA_FONDO'}
+            )
+            if isinstance(basemap_info_out, dict):
+                basemap_info_out.update(bm)
 
     def to_coords(lat, lon):
         """Convierte coordenadas a (X, Y) para CAD según el sistema elegido."""
@@ -194,7 +389,7 @@ def export_to_dxf(localizacion, linea, circulo, radiacion, coord_system='utm', o
     doc.saveas(output_path)
     return output_path
 
-def send_to_active_autocad(localizacion, linea, circulo, radiacion, coord_system='utm'):
+def send_to_active_autocad(localizacion, linea, circulo, radiacion, coord_system='utm', include_basemap=False, basemap_style='satellite'):
     """
     Se conecta vía COM a una sesión de AutoCAD abierta en Windows
     y dibuja las entidades directamente en el ModelSpace activo.
@@ -256,6 +451,35 @@ def send_to_active_autocad(localizacion, linea, circulo, radiacion, coord_system
         return float(lon), float(lat)
 
     created_count = 0
+    basemap_inserted = False
+
+    # 0. Mapa de fondo georreferenciado (insertado primero para quedar debajo de los vectores)
+    if include_basemap:
+        try:
+            projects_dir = os.path.abspath('projects')
+            os.makedirs(projects_dir, exist_ok=True)
+            png_path = os.path.join(projects_dir, 'autocad_mapa_fondo.png')
+            bm = build_georeferenced_basemap(
+                localizacion, linea, circulo, radiacion,
+                coord_system=coord_system,
+                basemap_style=basemap_style,
+                output_png_path=png_path
+            )
+            if bm and bm['width_units'] > 0:
+                raster = msp.AddRaster(
+                    bm['png_path'],
+                    _get_double_array(bm['insert_x'], bm['insert_y'], 0.0),
+                    float(bm['width_units']),
+                    0.0
+                )
+                try:
+                    raster.ImageHeight = float(bm['height_units'])
+                except Exception:
+                    pass
+                basemap_inserted = True
+                created_count += 1
+        except Exception as e:
+            print(f"[AutoCAD COM] Aviso al insertar imagen de fondo: {e}")
 
     # 1. Puntos
     for pt in localizacion:
@@ -312,10 +536,12 @@ def send_to_active_autocad(localizacion, linea, circulo, radiacion, coord_system
         except Exception:
             continue
 
+    bg_msg = ' (incluyendo mapa de fondo georreferenciado a escala)' if basemap_inserted else ''
     return {
         'status': 'ok',
-        'message': f'¡Se han dibujado exitosamente {created_count} entidades en AutoCAD!',
-        'count': created_count
+        'message': f'¡Se han dibujado exitosamente {created_count} entidades en AutoCAD{bg_msg}!',
+        'count': created_count,
+        'basemap_inserted': basemap_inserted
     }
 
 def find_opencad_studio():
@@ -331,17 +557,23 @@ def find_opencad_studio():
             return c
     return shutil.which("OpenCADStudio") or shutil.which("OpenCADStudio.exe")
 
-def send_to_opencad_studio(localizacion, linea, circulo, radiacion, coord_system='utm', output_path='mapa_export.dxf'):
+def send_to_opencad_studio(localizacion, linea, circulo, radiacion, coord_system='utm', output_path='mapa_export.dxf', include_basemap=False, basemap_style='satellite'):
     """
     Exporta y abre directamente el dibujo en Open CAD Studio utilizando su API nativa.
-    1. Genera el archivo DXF estándar R2010 con todas las capas y geometrías.
+    1. Genera el archivo DXF estándar R2010 con todas las capas y geometrías (y mapa de fondo opcional).
     2. Si hay un servidor de automatización Open CAD Studio activo (--serve --port 4242), envía la orden JSON por socket TCP.
     3. Si no hay socket activo, utiliza el ejecutable de Open CAD Studio para transferir el dibujo a la instancia en ejecución
        (OpenCAD Studio utiliza IPC nativo para insertar el dibujo como pestaña en el editor activo) o abrir una ventana nueva.
     """
     try:
         dxf_abs_path = os.path.abspath(output_path)
-        export_to_dxf(localizacion, linea, circulo, radiacion, coord_system=coord_system, output_path=dxf_abs_path)
+        export_to_dxf(
+            localizacion, linea, circulo, radiacion,
+            coord_system=coord_system,
+            output_path=dxf_abs_path,
+            include_basemap=include_basemap,
+            basemap_style=basemap_style
+        )
 
         # 1. Probar conexión TCP con servidor de automatización (OpenCADStudio --serve --port 4242)
         socket_sent = False

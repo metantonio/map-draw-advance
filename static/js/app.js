@@ -1537,6 +1537,15 @@ function initCADFeatures() {
   const btnCloseCADModal = document.getElementById('btnCloseCADModal');
   const btnConfirmExportDXF = document.getElementById('btnConfirmExportDXF');
   const btnSendToActiveAutoCAD = document.getElementById('btnSendToActiveAutoCAD');
+  const chkCadBasemap = document.getElementById('cad_include_basemap');
+  const cadBasemapStyleGroup = document.getElementById('cadBasemapStyleGroup');
+
+  if (chkCadBasemap && cadBasemapStyleGroup) {
+    chkCadBasemap.addEventListener('change', () => {
+      cadBasemapStyleGroup.style.opacity = chkCadBasemap.checked ? '1' : '0.45';
+      cadBasemapStyleGroup.style.pointerEvents = chkCadBasemap.checked ? 'auto' : 'none';
+    });
+  }
 
   if (btnOpenCADModal && cadModal) {
     btnOpenCADModal.addEventListener('click', () => {
@@ -1569,16 +1578,20 @@ function initCADFeatures() {
     });
   }
 
-  // Descargar Archivo DXF
+  // Descargar Archivo DXF (o ZIP con DXF + Mapa de Fondo PNG a escala)
   if (btnConfirmExportDXF) {
     btnConfirmExportDXF.addEventListener('click', async () => {
       const coordSys = document.getElementById('cad_coord_system').value || 'utm';
       const filename = document.getElementById('cad_filename').value.trim() || 'mapa_cad.dxf';
+      const includeBasemap = document.getElementById('cad_include_basemap') ? document.getElementById('cad_include_basemap').checked : false;
+      const basemapStyle = document.getElementById('cad_basemap_style') ? document.getElementById('cad_basemap_style').value : 'satellite';
       const data = collectCurrentDataFromDOM() || currentData || {};
 
       const origText = btnConfirmExportDXF.innerHTML;
       btnConfirmExportDXF.disabled = true;
-      btnConfirmExportDXF.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Generando DXF...';
+      btnConfirmExportDXF.innerHTML = includeBasemap
+        ? '<i class="fa-solid fa-spinner fa-spin"></i> Generando DXF + Mapa...'
+        : '<i class="fa-solid fa-spinner fa-spin"></i> Generando DXF...';
 
       try {
         const res = await fetch('/api/cad/export-dxf', {
@@ -1590,16 +1603,21 @@ function initCADFeatures() {
             circulo: data.circulo || [],
             radiacion: data.radiacion || [],
             coord_system: coordSys,
-            filename: filename
+            filename: filename,
+            include_basemap: includeBasemap,
+            basemap_style: basemapStyle
           })
         });
 
         if (res.ok) {
           const blob = await res.blob();
+          const isZip = (res.headers.get('X-CAD-Format') === 'zip') || (res.headers.get('Content-Type') || '').includes('zip');
+          const stem = filename.replace(/\.dxf$/i, '');
+          const downloadName = isZip ? `${stem}_CAD_con_mapa.zip` : (filename.endsWith('.dxf') ? filename : filename + '.dxf');
           const downloadUrl = window.URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = downloadUrl;
-          a.download = filename.endsWith('.dxf') ? filename : filename + '.dxf';
+          a.download = downloadName;
           document.body.appendChild(a);
           a.click();
           a.remove();
@@ -1622,6 +1640,8 @@ function initCADFeatures() {
   if (btnSendToActiveAutoCAD) {
     btnSendToActiveAutoCAD.addEventListener('click', async () => {
       const coordSys = document.getElementById('cad_coord_system').value || 'utm';
+      const includeBasemap = document.getElementById('cad_include_basemap') ? document.getElementById('cad_include_basemap').checked : false;
+      const basemapStyle = document.getElementById('cad_basemap_style') ? document.getElementById('cad_basemap_style').value : 'satellite';
       const data = collectCurrentDataFromDOM() || currentData || {};
 
       const origText = btnSendToActiveAutoCAD.innerHTML;
@@ -1637,7 +1657,9 @@ function initCADFeatures() {
             linea: data.linea || [],
             circulo: data.circulo || [],
             radiacion: data.radiacion || [],
-            coord_system: coordSys
+            coord_system: coordSys,
+            include_basemap: includeBasemap,
+            basemap_style: basemapStyle
           })
         });
 
@@ -1662,6 +1684,8 @@ function initCADFeatures() {
     btnSendToOpenCAD.addEventListener('click', async () => {
       const data = collectCurrentDataFromDOM() || currentData || {};
       const coordSys = document.getElementById('cad_coord_system') ? document.getElementById('cad_coord_system').value : 'utm';
+      const includeBasemap = document.getElementById('cad_include_basemap') ? document.getElementById('cad_include_basemap').checked : false;
+      const basemapStyle = document.getElementById('cad_basemap_style') ? document.getElementById('cad_basemap_style').value : 'satellite';
       const origText = btnSendToOpenCAD.innerHTML;
       btnSendToOpenCAD.disabled = true;
       btnSendToOpenCAD.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Conectando con Open CAD Studio...';
@@ -1675,7 +1699,9 @@ function initCADFeatures() {
             linea: data.linea || [],
             circulo: data.circulo || [],
             radiacion: data.radiacion || [],
-            coord_system: coordSys
+            coord_system: coordSys,
+            include_basemap: includeBasemap,
+            basemap_style: basemapStyle
           })
         });
 

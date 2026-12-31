@@ -576,12 +576,15 @@ def api_download_template():
 @app.route('/api/cad/export-dxf', methods=['POST'])
 def api_export_dxf():
     try:
+        import zipfile
         req = request.get_json(force=True) or {}
         loc = req.get('localizacion', [])
         lin = req.get('linea', [])
         cir = req.get('circulo', [])
         rad = req.get('radiacion', [])
         coord_sys = str(req.get('coord_system', 'utm')).lower()
+        include_basemap = bool(req.get('include_basemap', False))
+        basemap_style = str(req.get('basemap_style', 'satellite')).lower()
         filename = req.get('filename', 'mapa_cad.dxf')
         if not filename.lower().endswith('.dxf'):
             filename += '.dxf'
@@ -590,8 +593,32 @@ def api_export_dxf():
         if not safe_fname.lower().endswith('.dxf'):
             safe_fname += '.dxf'
         out_path = os.path.abspath(os.path.join(PROJECTS_DIR, safe_fname))
-        export_to_dxf(loc, lin, cir, rad, coord_system=coord_sys, output_path=out_path)
-        return send_file(out_path, as_attachment=True, download_name=safe_fname)
+        basemap_info = {}
+        export_to_dxf(
+            loc, lin, cir, rad,
+            coord_system=coord_sys,
+            output_path=out_path,
+            include_basemap=include_basemap,
+            basemap_style=basemap_style,
+            basemap_info_out=basemap_info
+        )
+
+        # Si se generó mapa de fondo PNG, empaquetar DXF + PNG en un .zip para preservar el enlace relativo en AutoCAD
+        png_path = basemap_info.get('png_path')
+        if include_basemap and png_path and os.path.exists(png_path):
+            stem = os.path.splitext(safe_fname)[0]
+            zip_fname = f"{stem}_CAD_con_mapa.zip"
+            zip_path = os.path.abspath(os.path.join(PROJECTS_DIR, zip_fname))
+            with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+                zf.write(out_path, arcname=safe_fname)
+                zf.write(png_path, arcname=os.path.basename(png_path))
+            resp = make_response(send_file(zip_path, as_attachment=True, download_name=zip_fname, mimetype='application/zip'))
+            resp.headers['X-CAD-Format'] = 'zip'
+            return resp
+
+        resp = make_response(send_file(out_path, as_attachment=True, download_name=safe_fname))
+        resp.headers['X-CAD-Format'] = 'dxf'
+        return resp
     except Exception as e:
         traceback.print_exc()
         return jsonify({'status': 'error', 'message': str(e)}), 500
@@ -605,7 +632,14 @@ def api_cad_send_active():
         cir = req.get('circulo', [])
         rad = req.get('radiacion', [])
         coord_sys = str(req.get('coord_system', 'utm')).lower()
-        result = send_to_active_autocad(loc, lin, cir, rad, coord_system=coord_sys)
+        include_basemap = bool(req.get('include_basemap', False))
+        basemap_style = str(req.get('basemap_style', 'satellite')).lower()
+        result = send_to_active_autocad(
+            loc, lin, cir, rad,
+            coord_system=coord_sys,
+            include_basemap=include_basemap,
+            basemap_style=basemap_style
+        )
         return jsonify(result)
     except Exception as e:
         traceback.print_exc()
@@ -620,7 +654,14 @@ def api_cad_send_opencad():
         cir = req.get('circulo', [])
         rad = req.get('radiacion', [])
         coord_sys = str(req.get('coord_system', 'utm')).lower()
-        result = send_to_opencad_studio(loc, lin, cir, rad, coord_system=coord_sys)
+        include_basemap = bool(req.get('include_basemap', False))
+        basemap_style = str(req.get('basemap_style', 'satellite')).lower()
+        result = send_to_opencad_studio(
+            loc, lin, cir, rad,
+            coord_system=coord_sys,
+            include_basemap=include_basemap,
+            basemap_style=basemap_style
+        )
         return jsonify(result)
     except Exception as e:
         traceback.print_exc()
