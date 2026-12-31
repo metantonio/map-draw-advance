@@ -286,7 +286,9 @@ def leyenda(htmlMap, map_title="Map Draw Advance", cajetin_info=None, puntos_caj
           filter: none !important;
         }}
 
-        /* Ocultar Todos los Menús Contextuales, Botones y Cuadro de Coordenadas del Mapa */
+        /* Ocultar Todos los Menús Contextuales, Botones, Leyenda Flotante y Cuadro de Coordenadas del Mapa */
+        #maplegend,
+        .maplegend,
         .leaflet-control-zoom,
         .leaflet-control-layers,
         .leaflet-draw,
