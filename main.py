@@ -782,6 +782,96 @@ def build_folium_map(data_localizacion, data_linea, data_circulo, data_radiacion
         updateGridEdgeBounds();
     }}
 
+    function centerLeafletMapOnPoints(externalPts) {{
+        var mapObj = null;
+        for (var key in window) {{
+            try {{
+                if (window[key] && window[key] instanceof L.Map) {{
+                    mapObj = window[key];
+                    break;
+                }}
+            }} catch(e) {{}}
+        }}
+        if (!mapObj) return false;
+
+        var pts = Array.isArray(externalPts) ? externalPts.slice() : [];
+
+        // Incluir también puntos/geometrías dibujadas manualmente en el mapa (Leaflet.Draw o capas activas)
+        mapObj.eachLayer(function(layer) {{
+            try {{
+                if (dynamicGridLayerGroup && dynamicGridLayerGroup.hasLayer(layer)) return;
+                if (layer instanceof L.Marker) {{
+                    var ic = layer.options && layer.options.icon;
+                    if (ic && ic.options && ic.options.className === 'grid-edge-marker') return;
+                    var ll = layer.getLatLng();
+                    if (ll && (Math.abs(ll.lat) > 0.0001 || Math.abs(ll.lng) > 0.0001)) {{
+                        pts.push([ll.lat, ll.lng]);
+                    }}
+                }} else if (layer instanceof L.Circle && typeof layer.getLatLng === 'function') {{
+                    var cll = layer.getLatLng();
+                    if (cll && (Math.abs(cll.lat) > 0.0001 || Math.abs(cll.lng) > 0.0001)) {{
+                        pts.push([cll.lat, cll.lng]);
+                    }}
+                }}
+            }} catch(e) {{}}
+        }});
+
+        if (pts.length === 0) return false;
+
+        var haversineKm = function(a, b) {{
+            var toRad = function(d) {{ return d * Math.PI / 180; }};
+            var dLat = toRad(b[0] - a[0]);
+            var dLon = toRad(b[1] - a[1]);
+            var s = Math.pow(Math.sin(dLat / 2), 2) +
+                    Math.cos(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.pow(Math.sin(dLon / 2), 2);
+            return 6371.0088 * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+        }};
+
+        // Seleccionar el clúster con mayor cantidad de puntos si existen puntos muy dispersos (>150 km)
+        var targetPts = pts;
+        if (pts.length > 2) {{
+            var maxSpan = 0;
+            for (var i = 0; i < pts.length; i++) {{
+                for (var j = i + 1; j < pts.length; j++) {{
+                    var d = haversineKm(pts[i], pts[j]);
+                    if (d > maxSpan) maxSpan = d;
+                }}
+            }}
+            if (maxSpan > 150) {{
+                var visited = new Array(pts.length).fill(false);
+                var bestCluster = [];
+                for (var a = 0; a < pts.length; a++) {{
+                    if (visited[a]) continue;
+                    var cluster = [];
+                    var queue = [a];
+                    visited[a] = true;
+                    while (queue.length > 0) {{
+                        var curr = queue.shift();
+                        cluster.push(pts[curr]);
+                        for (var b = 0; b < pts.length; b++) {{
+                            if (!visited[b] && haversineKm(pts[curr], pts[b]) <= 100) {{
+                                visited[b] = true;
+                                queue.push(b);
+                            }}
+                        }}
+                    }}
+                    if (cluster.length > bestCluster.length) {{
+                        bestCluster = cluster;
+                    }}
+                }}
+                if (bestCluster.length > 0) targetPts = bestCluster;
+            }}
+        }}
+
+        if (targetPts.length === 1) {{
+            mapObj.setView(targetPts[0], 14, {{ animate: true }});
+        }} else {{
+            mapObj.fitBounds(L.latLngBounds(targetPts), {{ padding: [45, 45], maxZoom: 16, animate: true }});
+        }}
+        setTimeout(updateGridEdgeBounds, 350);
+        return true;
+    }}
+
     function updateGridEdgeBounds() {{
         var mapObj = null;
         for (var key in window) {{

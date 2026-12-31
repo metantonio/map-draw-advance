@@ -403,6 +403,12 @@ function bindEvents() {
   // Exportar Mapa como Imagen PNG
   document.getElementById('btnExportPNG').addEventListener('click', exportMapPNG);
 
+  // Botón Centrar Mapa en la mayor concentración de puntos dibujados
+  const btnCenterMap = document.getElementById('btnCenterMap');
+  if (btnCenterMap) {
+    btnCenterMap.addEventListener('click', centerMapOnMainPoints);
+  }
+
   // Toggle de Capa Semi-Transparente de Vista Previa PDF
   const btnTogglePdfPreview = document.getElementById('btnTogglePdfPreview');
   if (btnTogglePdfPreview) {
@@ -1356,6 +1362,129 @@ async function exportMapPNG() {
       btn.innerHTML = origBtnHtml;
     }
   }
+}
+
+// Centrar el mapa automáticamente hacia la mayor concentración de puntos dibujados
+function centerMapOnMainPoints() {
+  collectCurrentDataFromDOM();
+  const pts = [];
+
+  const pushValid = (lat, lon) => {
+    const la = parseFloat(lat);
+    const lo = parseFloat(lon);
+    if (!isNaN(la) && !isNaN(lo) && la >= -90 && la <= 90 && lo >= -180 && lo <= 180) {
+      if (Math.abs(la) > 0.0001 || Math.abs(lo) > 0.0001) {
+        pts.push([la, lo]);
+      }
+    }
+  };
+
+  (currentData.localizacion || []).forEach(p => pushValid(p.norte, p.este));
+  (currentData.linea || []).forEach(p => pushValid(p.norte, p.este));
+  (currentData.circulo || []).forEach(p => pushValid(p.norte, p.este));
+  (currentData.radiacion || []).forEach(p => {
+    pushValid(p.norte, p.este);
+    // Incluir también el extremo del radial para encuadrar la cobertura
+    const lat1 = parseFloat(p.norte);
+    const lon1 = parseFloat(p.este);
+    const ang = parseFloat(p.angulo);
+    const distKm = parseFloat(p.distancia);
+    if (!isNaN(lat1) && !isNaN(lon1) && !isNaN(ang) && !isNaN(distKm) && distKm > 0) {
+      const R = 6378.137;
+      const brng = ang * Math.PI / 180;
+      const rLat1 = lat1 * Math.PI / 180;
+      const rLon1 = lon1 * Math.PI / 180;
+      const rLat2 = Math.asin(Math.sin(rLat1) * Math.cos(distKm / R) + Math.cos(rLat1) * Math.sin(distKm / R) * Math.cos(brng));
+      const rLon2 = rLon1 + Math.atan2(Math.sin(brng) * Math.sin(distKm / R) * Math.cos(rLat1), Math.cos(distKm / R) - Math.sin(rLat1) * Math.sin(rLat2));
+      pushValid(rLat2 * 180 / Math.PI, rLon2 * 180 / Math.PI);
+    }
+  });
+
+  const iframe = document.getElementById('mapFrame');
+  if (!iframe || !iframe.contentWindow) return;
+
+  try {
+    if (typeof iframe.contentWindow.centerLeafletMapOnPoints === 'function') {
+      const ok = iframe.contentWindow.centerLeafletMapOnPoints(pts);
+      if (!ok) {
+        alert('No hay puntos dibujados en el mapa para centrar.');
+      }
+      return;
+    }
+
+    // Respaldo directo con instancia L.Map si el iframe aún no se regeneró
+    const win = iframe.contentWindow;
+    let mapObj = null;
+    for (const key in win) {
+      try {
+        if (win[key] && win.L && win[key] instanceof win.L.Map) {
+          mapObj = win[key];
+          break;
+        }
+      } catch (e) {}
+    }
+    if (!mapObj) return;
+
+    const targetPts = selectDensestPointCluster(pts);
+    if (!targetPts.length) {
+      alert('No hay puntos dibujados en el mapa para centrar.');
+      return;
+    }
+    if (targetPts.length === 1) {
+      mapObj.setView(targetPts[0], 14, { animate: true });
+    } else {
+      mapObj.fitBounds(win.L.latLngBounds(targetPts), { padding: [45, 45], maxZoom: 16, animate: true });
+    }
+  } catch (err) {
+    console.warn('Error al centrar el mapa:', err);
+  }
+}
+
+// Selecciona el clúster con mayor cantidad de puntos (evita que un punto lejano/aislado aleje el zoom)
+function selectDensestPointCluster(points) {
+  if (!points || points.length <= 2) return points || [];
+
+  const haversineKm = (a, b) => {
+    const toRad = d => d * Math.PI / 180;
+    const dLat = toRad(b[0] - a[0]);
+    const dLon = toRad(b[1] - a[1]);
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.sin(dLon / 2) ** 2;
+    return 6371.0088 * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+  };
+
+  // Si todos los puntos ya están en un radio razonable (< 150 km), encuadrar todos
+  let maxSpanKm = 0;
+  for (let i = 0; i < points.length; i++) {
+    for (let j = i + 1; j < points.length; j++) {
+      const d = haversineKm(points[i], points[j]);
+      if (d > maxSpanKm) maxSpanKm = d;
+    }
+  }
+  if (maxSpanKm <= 150) return points;
+
+  // Agrupar en componentes conectados (umbral 100 km) y elegir el grupo con mayor cantidad de puntos
+  const visited = new Array(points.length).fill(false);
+  let bestCluster = [];
+  for (let i = 0; i < points.length; i++) {
+    if (visited[i]) continue;
+    const cluster = [];
+    const queue = [i];
+    visited[i] = true;
+    while (queue.length > 0) {
+      const curr = queue.shift();
+      cluster.push(points[curr]);
+      for (let j = 0; j < points.length; j++) {
+        if (!visited[j] && haversineKm(points[curr], points[j]) <= 100) {
+          visited[j] = true;
+          queue.push(j);
+        }
+      }
+    }
+    if (cluster.length > bestCluster.length) {
+      bestCluster = cluster;
+    }
+  }
+  return bestCluster.length ? bestCluster : points;
 }
 
 // Actualizar métricas y estado de la capa de Vista Previa PDF
